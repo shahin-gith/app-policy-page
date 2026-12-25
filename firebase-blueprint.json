@@ -1,0 +1,333 @@
+{
+  "entities": {
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Authorized administrator marker document.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the administrator."
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 180,
+          "description": "Verified administrator email."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation server timestamp."
+        }
+      },
+      "required": ["uid", "email", "createdAt"]
+    },
+    "AppRecord": {
+      "title": "AppRecord",
+      "description": "Published or draft Android app listed on the home showcase and covered by the unified privacy policy.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Slug document ID."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "packageName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150,
+          "pattern": "^[a-zA-Z0-9._\\-]+$"
+        },
+        "playStoreUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "developerName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "category": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "shortDescription": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "fullDescription": {
+          "type": "string",
+          "maxLength": 5000
+        },
+        "iconUrl": {
+          "type": "string",
+          "maxLength": 800
+        },
+        "bannerUrl": {
+          "type": "string",
+          "maxLength": 800
+        },
+        "screenshots": {
+          "type": "array",
+          "description": "Up to 8 screenshot image URLs."
+        },
+        "features": {
+          "type": "array",
+          "description": "Up to 16 concise feature strings."
+        },
+        "rating": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "installs": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "version": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "status": {
+          "type": "string",
+          "enum": ["published", "draft", "review"]
+        },
+        "supportEmail": {
+          "type": "string",
+          "maxLength": 180
+        },
+        "effectiveDate": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "collectsNoData": {
+          "type": "boolean"
+        },
+        "dataCategories": {
+          "type": "array",
+          "description": "Up to 25 data category IDs."
+        },
+        "dataUsagePurposes": {
+          "type": "array",
+          "description": "Up to 15 data usage purpose IDs."
+        },
+        "permissions": {
+          "type": "array",
+          "description": "Up to 25 Android permission keys."
+        },
+        "thirdPartySdks": {
+          "type": "array",
+          "description": "Up to 20 third-party SDK IDs."
+        },
+        "dataEncryptedInTransit": {
+          "type": "boolean"
+        },
+        "userCanRequestDeletion": {
+          "type": "boolean"
+        },
+        "dataDeletionInfo": {
+          "type": "string",
+          "maxLength": 1500
+        },
+        "dataRetentionPeriod": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "childrenPrivacyNote": {
+          "type": "string",
+          "maxLength": 800
+        },
+        "targetAudience": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "hasAds": {
+          "type": "boolean"
+        },
+        "hasInAppPurchases": {
+          "type": "boolean"
+        },
+        "customPolicyAddendum": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "packageName",
+        "playStoreUrl",
+        "developerName",
+        "category",
+        "shortDescription",
+        "fullDescription",
+        "iconUrl",
+        "bannerUrl",
+        "screenshots",
+        "features",
+        "rating",
+        "installs",
+        "version",
+        "status",
+        "supportEmail",
+        "effectiveDate",
+        "collectsNoData",
+        "dataCategories",
+        "dataUsagePurposes",
+        "permissions",
+        "thirdPartySdks",
+        "dataEncryptedInTransit",
+        "userCanRequestDeletion",
+        "dataDeletionInfo",
+        "dataRetentionPeriod",
+        "childrenPrivacyNote",
+        "targetAudience",
+        "hasAds",
+        "hasInAppPurchases",
+        "customPolicyAddendum",
+        "ownerId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SitePage": {
+      "title": "SitePage",
+      "description": "Customizable public page content and section settings.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "enum": ["brand", "home", "privacy", "about", "terms", "contact"]
+        },
+        "isPublic": {
+          "type": "boolean"
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "subtitle": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "lastUpdated": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "intro": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "meta": {
+          "type": "object",
+          "description": "Compact page-specific configuration map (up to 30 keys)."
+        },
+        "sections": {
+          "type": "array",
+          "description": "Up to 20 ordered customizable content sections."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        }
+      },
+      "required": ["id", "isPublic", "title", "subtitle", "lastUpdated", "intro", "meta", "sections", "updatedAt", "updatedBy"]
+    },
+    "ContactMessage": {
+      "title": "ContactMessage",
+      "description": "Visitor contact inquiry or data/account deletion request.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "senderEmail": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 180,
+          "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$"
+        },
+        "requestType": {
+          "type": "string",
+          "enum": ["general", "data_deletion", "account_deletion", "privacy_inquiry", "bug_report"]
+        },
+        "appPackage": {
+          "type": "string",
+          "maxLength": 150
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 3000
+        },
+        "status": {
+          "type": "string",
+          "enum": ["new", "read", "resolved"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "senderName", "senderEmail", "requestType", "appPackage", "subject", "message", "status", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Authorized admin UID registry."
+    },
+    "/apps/{appId}": {
+      "schema": { "$ref": "#/entities/AppRecord" },
+      "description": "Published and draft Android apps and their data handling declarations."
+    },
+    "/site_pages/{pageId}": {
+      "schema": { "$ref": "#/entities/SitePage" },
+      "description": "Editable copy and sections for brand, home, privacy, about, terms, and contact pages."
+    },
+    "/contact_messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ContactMessage" },
+      "description": "Contact form messages and user data deletion requests (strictly admin-readable)."
+    }
+  }
+}

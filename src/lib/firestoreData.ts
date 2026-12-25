@@ -1,0 +1,415 @@
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+} from 'firebase/firestore';
+import { auth, db, handleFirestoreError, OperationType } from '../firebase';
+import { DEFAULT_SITE_PAGES, SAMPLE_APPS_SEED, TODAY_ISO } from '../defaults';
+import {
+  AppRecord,
+  AppStatus,
+  ContactMessage,
+  ContactRequestType,
+  ContactStatus,
+  PageSection,
+  SitePageData,
+  SitePageId,
+} from '../types';
+
+export function slugifyId(raw: string, fallbackPrefix = 'app'): string {
+  const cleaned = raw
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 80);
+  return cleaned || `${fallbackPrefix}-${Date.now().toString(36)}`;
+}
+
+function clampStr(val: unknown, maxLen: number): string {
+  return typeof val === 'string' ? val.trim().slice(0, maxLen) : '';
+}
+
+function clampUrl(val: unknown, maxLen = 800): string {
+  const s = clampStr(val, maxLen);
+  if (!s) return '';
+  if (s.startsWith('/')) return s;
+  try {
+    const parsed = new URL(s);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString().slice(0, maxLen);
+    }
+    return '';
+  } catch {
+    return '';
+  }
+}
+
+function clampStringList(val: unknown, maxItems: number, maxItemLen = 800): string[] {
+  if (!Array.isArray(val)) return [];
+  const out: string[] = [];
+  for (const item of val) {
+    if (typeof item === 'string') {
+      const t = item.trim().slice(0, maxItemLen);
+      if (t) out.push(t);
+    }
+    if (out.length >= maxItems) break;
+  }
+  return out;
+}
+
+export async function fetchSitePages(): Promise<Record<SitePageId, SitePageData>> {
+  const result: Record<SitePageId, SitePageData> = {
+    brand: { ...DEFAULT_SITE_PAGES.brand },
+    home: { ...DEFAULT_SITE_PAGES.home },
+    privacy: { ...DEFAULT_SITE_PAGES.privacy },
+    about: { ...DEFAULT_SITE_PAGES.about },
+    terms: { ...DEFAULT_SITE_PAGES.terms },
+    contact: { ...DEFAULT_SITE_PAGES.contact },
+  };
+  try {
+    const q = query(
+      collection(db, 'site_pages'),
+      where('isPublic', '==', true),
+      limit(10),
+    );
+    const snap = await getDocs(q);
+    snap.forEach((docSnap) => {
+      const data = docSnap.data() as Partial<SitePageData>;
+      const id = docSnap.id as SitePageId;
+      if (id in result) {
+        const def = DEFAULT_SITE_PAGES[id];
+        result[id] = {
+          id,
+          isPublic: true,
+          title: typeof data.title === 'string' ? data.title : def.title,
+          subtitle: typeof data.subtitle === 'string' ? data.subtitle : def.subtitle,
+          lastUpdated: typeof data.lastUpdated === 'string' ? data.lastUpdated : def.lastUpdated,
+          intro: typeof data.intro === 'string' ? data.intro : def.intro,
+          meta:
+            data.meta && typeof data.meta === 'object'
+              ? { ...def.meta, ...(data.meta as Record<string, string>) }
+              : { ...def.meta },
+          sections: Array.isArray(data.sections)
+            ? (data.sections as PageSection[])
+            : [...def.sections],
+          updatedAt: data.updatedAt,
+          updatedBy: data.updatedBy,
+        };
+      }
+    });
+    return result;
+  } catch (error) {
+    // Public fallback to defaults only if rules block or transient offline; still log structured error
+    handleFirestoreError(error, OperationType.LIST, 'site_pages');
+  }
+}
+
+export async function saveSitePage(page: SitePageData): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('You must be signed in as admin to save pages.');
+
+  const sanitizedSections = page.sections.slice(0, 20).map((s, idx) => ({
+    id: slugifyId(s.id || `sec-${idx + 1}`, 'sec'),
+    heading: clampStr(s.heading, 200),
+    body: clampStr(s.body, 3000),
+    visible: Boolean(s.visible),
+  }));
+
+  const cleanMeta: Record<string, string> = {};
+  const entries = Object.entries(page.meta || {}).slice(0, 30);
+  for (const [k, v] of entries) {
+    const key = clampStr(k, 60);
+    if (key) cleanMeta[key] = clampStr(String(v ?? ''), 1000);
+  }
+
+  const docRef = doc(db, 'site_pages', page.id);
+  const payload = {
+    id: page.id,
+    isPublic: true,
+    title: clampStr(page.title, 200),
+    subtitle: clampStr(page.subtitle, 600),
+    lastUpdated: clampStr(page.lastUpdated, 40) || TODAY_ISO,
+    intro: clampStr(page.intro, 4000),
+    meta: cleanMeta,
+    sections: sanitizedSections,
+    updatedAt: serverTimestamp(),
+    updatedBy: uid,
+  };
+
+  try {
+    const existingSnap = await getDoc(docRef);
+    if (existingSnap.exists()) {
+      await updateDoc(docRef, {
+        isPublic: payload.isPublic,
+        title: payload.title,
+        subtitle: payload.subtitle,
+        lastUpdated: payload.lastUpdated,
+        intro: payload.intro,
+        meta: payload.meta,
+        sections: payload.sections,
+        updatedAt: payload.updatedAt,
+        updatedBy: payload.updatedBy,
+      });
+    } else {
+      await setDoc(docRef, payload);
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `site_pages/${page.id}`);
+  }
+}
+
+export async function fetchPublishedApps(): Promise<AppRecord[]> {
+  try {
+    const q = query(
+      collection(db, 'apps'),
+      where('status', '==', 'published'),
+      limit(50),
+    );
+    const snap = await getDocs(q);
+    const list: AppRecord[] = [];
+    snap.forEach((docSnap) => {
+      list.push(docSnap.data() as AppRecord);
+    });
+    return list.sort((a, b) => a.name.localeCompare(b.name));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'apps');
+  }
+}
+
+export async function fetchAllAppsForAdmin(): Promise<AppRecord[]> {
+  try {
+    const q = query(collection(db, 'apps'), limit(100));
+    const snap = await getDocs(q);
+    const list: AppRecord[] = [];
+    snap.forEach((docSnap) => {
+      list.push(docSnap.data() as AppRecord);
+    });
+    return list.sort((a, b) => a.name.localeCompare(b.name));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'apps');
+  }
+}
+
+export async function saveAppRecord(
+  input: Omit<AppRecord, 'ownerId' | 'createdAt' | 'updatedAt'>,
+  isExisting: boolean,
+): Promise<AppRecord> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('You must be signed in as admin to manage apps.');
+
+  const validId = slugifyId(input.id || input.packageName || input.name, 'app');
+  const status: AppStatus =
+    input.status === 'draft' || input.status === 'review' ? input.status : 'published';
+
+  const packageName = clampStr(input.packageName, 150).replace(/[^a-zA-Z0-9._\-]/g, '');
+  if (!packageName) throw new Error('A valid package name is required (e.g., com.example.app).');
+
+  const name = clampStr(input.name, 120);
+  if (!name) throw new Error('App name is required.');
+
+  const cleanFields = {
+    name,
+    packageName,
+    playStoreUrl: clampUrl(input.playStoreUrl, 500),
+    developerName: clampStr(input.developerName, 120),
+    category: clampStr(input.category, 80) || 'Utilities',
+    shortDescription: clampStr(input.shortDescription, 400),
+    fullDescription: clampStr(input.fullDescription, 5000),
+    iconUrl: clampUrl(input.iconUrl, 800),
+    bannerUrl: clampUrl(input.bannerUrl, 800),
+    screenshots: clampStringList(input.screenshots, 8, 800).filter((u) => u.startsWith('https://') || u.startsWith('/')),
+    features: clampStringList(input.features, 16, 200),
+    rating: clampStr(input.rating, 20),
+    installs: clampStr(input.installs, 40),
+    version: clampStr(input.version, 40),
+    status,
+    supportEmail: clampStr(input.supportEmail, 180),
+    effectiveDate: clampStr(input.effectiveDate, 40) || TODAY_ISO,
+    collectsNoData: Boolean(input.collectsNoData),
+    dataCategories: input.collectsNoData ? [] : clampStringList(input.dataCategories, 25, 80),
+    dataUsagePurposes: clampStringList(input.dataUsagePurposes, 15, 80),
+    permissions: clampStringList(input.permissions, 25, 120),
+    thirdPartySdks: clampStringList(input.thirdPartySdks, 20, 80),
+    dataEncryptedInTransit: Boolean(input.dataEncryptedInTransit),
+    userCanRequestDeletion: Boolean(input.userCanRequestDeletion),
+    dataDeletionInfo: clampStr(input.dataDeletionInfo, 1500),
+    dataRetentionPeriod: clampStr(input.dataRetentionPeriod, 200),
+    childrenPrivacyNote: clampStr(input.childrenPrivacyNote, 800),
+    targetAudience: clampStr(input.targetAudience, 80) || '13+ General Audience',
+    hasAds: Boolean(input.hasAds),
+    hasInAppPurchases: Boolean(input.hasInAppPurchases),
+    customPolicyAddendum: clampStr(input.customPolicyAddendum, 4000),
+  };
+
+  const docRef = doc(db, 'apps', validId);
+  try {
+    if (isExisting) {
+      await updateDoc(docRef, {
+        ...cleanFields,
+        updatedAt: serverTimestamp(),
+      });
+      const updated = await getDoc(docRef);
+      return updated.data() as AppRecord;
+    }
+
+    const createPayload = {
+      id: validId,
+      ...cleanFields,
+      ownerId: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    await setDoc(docRef, createPayload);
+    return {
+      ...createPayload,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      isExisting ? OperationType.UPDATE : OperationType.CREATE,
+      `apps/${validId}`,
+    );
+  }
+}
+
+export async function toggleAppStatus(app: AppRecord, nextStatus: AppStatus): Promise<void> {
+  const docRef = doc(db, 'apps', app.id);
+  try {
+    await updateDoc(docRef, {
+      status: nextStatus,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `apps/${app.id}`);
+  }
+}
+
+export async function deleteAppRecord(appId: string): Promise<void> {
+  const docRef = doc(db, 'apps', appId);
+  try {
+    await deleteDoc(docRef);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `apps/${appId}`);
+  }
+}
+
+export async function seedSampleApps(): Promise<number> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('Sign in as admin first.');
+  let count = 0;
+  for (const sample of SAMPLE_APPS_SEED) {
+    const docRef = doc(db, 'apps', sample.id);
+    try {
+      const snap = await getDoc(docRef);
+      if (!snap.exists()) {
+        await setDoc(docRef, {
+          ...sample,
+          ownerId: uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        count += 1;
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, `apps/${sample.id}`);
+    }
+  }
+  return count;
+}
+
+export async function submitContactMessage(input: {
+  senderName: string;
+  senderEmail: string;
+  requestType: ContactRequestType;
+  appPackage: string;
+  subject: string;
+  message: string;
+}): Promise<string> {
+  const id = `msg-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+  const docRef = doc(db, 'contact_messages', id);
+  const payload = {
+    id,
+    senderName: clampStr(input.senderName, 120),
+    senderEmail: clampStr(input.senderEmail, 180),
+    requestType: input.requestType,
+    appPackage: clampStr(input.appPackage, 150),
+    subject: clampStr(input.subject, 180),
+    message: clampStr(input.message, 3000),
+    status: 'new' as ContactStatus,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    await setDoc(docRef, payload);
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `contact_messages/${id}`);
+  }
+}
+
+export async function fetchContactMessages(): Promise<ContactMessage[]> {
+  try {
+    const q = query(collection(db, 'contact_messages'), limit(100));
+    const snap = await getDocs(q);
+    const rows: ContactMessage[] = [];
+    snap.forEach((docSnap) => {
+      rows.push(docSnap.data() as ContactMessage);
+    });
+    return rows.sort((a, b) => b.id.localeCompare(a.id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'contact_messages');
+  }
+}
+
+export async function updateContactMessageStatus(
+  id: string,
+  status: ContactStatus,
+): Promise<void> {
+  const docRef = doc(db, 'contact_messages', id);
+  try {
+    await updateDoc(docRef, {
+      status,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `contact_messages/${id}`);
+  }
+}
+
+export async function deleteContactMessage(id: string): Promise<void> {
+  const docRef = doc(db, 'contact_messages', id);
+  try {
+    await deleteDoc(docRef);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `contact_messages/${id}`);
+  }
+}
+
+export async function ensureAdminMarker(): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !user.email || !user.emailVerified) return;
+  const ref = doc(db, 'admins', user.uid);
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await setDoc(ref, {
+        uid: user.uid,
+        email: user.email,
+        createdAt: serverTimestamp(),
+      });
+    }
+  } catch {
+    // Non-blocking: primary email rule grants access even if marker creation isn't needed
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "AppPolicy Hub",
+  "description": "Unified Google Play privacy policy portal, app showcase, and admin dashboard with automatic Play Store metadata fetching.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

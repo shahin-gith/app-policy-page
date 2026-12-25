@@ -1,0 +1,258 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Shared Helper Primitives ----
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'msreja.2019@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isStringBounded(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+
+    function isNonEmptyStringBounded(val, maxLen) {
+      return val is string && val.size() >= 1 && val.size() <= maxLen;
+    }
+
+    function isBoundedStringList(val, maxItems) {
+      return val is list &&
+        val.size() <= maxItems &&
+        (val.size() == 0 || (val[0] is string && val[0].size() <= 800));
+    }
+
+    // ---- Entity Validation Blueprints ----
+    function isValidAdminRecord(data) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'createdAt']) &&
+        isValidId(data.uid) &&
+        isNonEmptyStringBounded(data.email, 180) &&
+        data.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$') &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidApp(data) {
+      return data.keys().hasAll([
+        'id', 'name', 'packageName', 'playStoreUrl', 'developerName', 'category',
+        'shortDescription', 'fullDescription', 'iconUrl', 'bannerUrl', 'screenshots',
+        'features', 'rating', 'installs', 'version', 'status', 'supportEmail',
+        'effectiveDate', 'collectsNoData', 'dataCategories', 'dataUsagePurposes',
+        'permissions', 'thirdPartySdks', 'dataEncryptedInTransit',
+        'userCanRequestDeletion', 'dataDeletionInfo', 'dataRetentionPeriod',
+        'childrenPrivacyNote', 'targetAudience', 'hasAds', 'hasInAppPurchases',
+        'customPolicyAddendum', 'ownerId', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'name', 'packageName', 'playStoreUrl', 'developerName', 'category',
+        'shortDescription', 'fullDescription', 'iconUrl', 'bannerUrl', 'screenshots',
+        'features', 'rating', 'installs', 'version', 'status', 'supportEmail',
+        'effectiveDate', 'collectsNoData', 'dataCategories', 'dataUsagePurposes',
+        'permissions', 'thirdPartySdks', 'dataEncryptedInTransit',
+        'userCanRequestDeletion', 'dataDeletionInfo', 'dataRetentionPeriod',
+        'childrenPrivacyNote', 'targetAudience', 'hasAds', 'hasInAppPurchases',
+        'customPolicyAddendum', 'ownerId', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.id) &&
+      isNonEmptyStringBounded(data.name, 120) &&
+      isNonEmptyStringBounded(data.packageName, 150) &&
+      data.packageName.matches('^[a-zA-Z0-9._\\-]+$') &&
+      isStringBounded(data.playStoreUrl, 500) &&
+      isStringBounded(data.developerName, 120) &&
+      isStringBounded(data.category, 80) &&
+      isStringBounded(data.shortDescription, 400) &&
+      isStringBounded(data.fullDescription, 5000) &&
+      isStringBounded(data.iconUrl, 800) &&
+      isStringBounded(data.bannerUrl, 800) &&
+      isBoundedStringList(data.screenshots, 8) &&
+      isBoundedStringList(data.features, 16) &&
+      isStringBounded(data.rating, 20) &&
+      isStringBounded(data.installs, 40) &&
+      isStringBounded(data.version, 40) &&
+      data.status in ['published', 'draft', 'review'] &&
+      isStringBounded(data.supportEmail, 180) &&
+      isStringBounded(data.effectiveDate, 40) &&
+      data.collectsNoData is bool &&
+      isBoundedStringList(data.dataCategories, 25) &&
+      isBoundedStringList(data.dataUsagePurposes, 15) &&
+      isBoundedStringList(data.permissions, 25) &&
+      isBoundedStringList(data.thirdPartySdks, 20) &&
+      data.dataEncryptedInTransit is bool &&
+      data.userCanRequestDeletion is bool &&
+      isStringBounded(data.dataDeletionInfo, 1500) &&
+      isStringBounded(data.dataRetentionPeriod, 200) &&
+      isStringBounded(data.childrenPrivacyNote, 800) &&
+      isStringBounded(data.targetAudience, 80) &&
+      data.hasAds is bool &&
+      data.hasInAppPurchases is bool &&
+      isStringBounded(data.customPolicyAddendum, 4000) &&
+      isValidId(data.ownerId) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidSitePage(data) {
+      return data.keys().hasAll([
+        'id', 'isPublic', 'title', 'subtitle', 'lastUpdated',
+        'intro', 'meta', 'sections', 'updatedAt', 'updatedBy'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'isPublic', 'title', 'subtitle', 'lastUpdated',
+        'intro', 'meta', 'sections', 'updatedAt', 'updatedBy'
+      ]) &&
+      data.id in ['brand', 'home', 'privacy', 'about', 'terms', 'contact'] &&
+      data.isPublic == true &&
+      isStringBounded(data.title, 200) &&
+      isStringBounded(data.subtitle, 600) &&
+      isStringBounded(data.lastUpdated, 40) &&
+      isStringBounded(data.intro, 4000) &&
+      data.meta is map && data.meta.size() <= 30 &&
+      data.sections is list && data.sections.size() <= 20 &&
+      (data.sections.size() == 0 || data.sections[0] is map) &&
+      data.updatedAt is timestamp &&
+      isValidId(data.updatedBy);
+    }
+
+    function isValidContactMessage(data) {
+      return data.keys().hasAll([
+        'id', 'senderName', 'senderEmail', 'requestType', 'appPackage',
+        'subject', 'message', 'status', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'senderName', 'senderEmail', 'requestType', 'appPackage',
+        'subject', 'message', 'status', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.id) &&
+      isNonEmptyStringBounded(data.senderName, 120) &&
+      isNonEmptyStringBounded(data.senderEmail, 180) &&
+      data.senderEmail.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$') &&
+      data.requestType in ['general', 'data_deletion', 'account_deletion', 'privacy_inquiry', 'bug_report'] &&
+      isStringBounded(data.appPackage, 150) &&
+      isNonEmptyStringBounded(data.subject, 180) &&
+      isNonEmptyStringBounded(data.message, 3000) &&
+      data.status in ['new', 'read', 'resolved'] &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    // ---- Collections ----
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && isSignedIn() && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(uid) &&
+        isValidAdminRecord(incoming()) &&
+        incoming().uid == uid &&
+        incoming().createdAt == request.time &&
+        isAdmin();
+      allow update: if false;
+      allow delete: if isValidId(uid) && isAdmin() && uid != request.auth.uid;
+    }
+
+    match /apps/{appId} {
+      allow get: if isValidId(appId) && (existing().status == 'published' || isAdmin());
+      allow list: if resource.data.status == 'published' || isAdmin();
+      allow create: if isValidId(appId) &&
+        isValidApp(incoming()) &&
+        incoming().id == appId &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+      allow update: if isValidId(appId) &&
+        isValidApp(incoming()) &&
+        isAdmin() &&
+        incoming().id == existing().id &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'packageName', 'playStoreUrl', 'developerName', 'category',
+          'shortDescription', 'fullDescription', 'iconUrl', 'bannerUrl', 'screenshots',
+          'features', 'rating', 'installs', 'version', 'status', 'supportEmail',
+          'effectiveDate', 'collectsNoData', 'dataCategories', 'dataUsagePurposes',
+          'permissions', 'thirdPartySdks', 'dataEncryptedInTransit',
+          'userCanRequestDeletion', 'dataDeletionInfo', 'dataRetentionPeriod',
+          'childrenPrivacyNote', 'targetAudience', 'hasAds', 'hasInAppPurchases',
+          'customPolicyAddendum', 'updatedAt'
+        ]);
+      allow delete: if isValidId(appId) && isAdmin();
+    }
+
+    match /site_pages/{pageId} {
+      allow get: if isValidId(pageId) &&
+        pageId in ['brand', 'home', 'privacy', 'about', 'terms', 'contact'] &&
+        (existing().isPublic == true || isAdmin());
+      allow list: if resource.data.isPublic == true || isAdmin();
+      allow create: if isValidId(pageId) &&
+        pageId in ['brand', 'home', 'privacy', 'about', 'terms', 'contact'] &&
+        isValidSitePage(incoming()) &&
+        incoming().id == pageId &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+      allow update: if isValidId(pageId) &&
+        pageId in ['brand', 'home', 'privacy', 'about', 'terms', 'contact'] &&
+        isValidSitePage(incoming()) &&
+        isAdmin() &&
+        incoming().id == existing().id &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'isPublic', 'title', 'subtitle', 'lastUpdated', 'intro', 'meta', 'sections', 'updatedAt', 'updatedBy'
+        ]);
+      allow delete: if false;
+    }
+
+    match /contact_messages/{messageId} {
+      allow get: if isValidId(messageId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(messageId) &&
+        isValidContactMessage(incoming()) &&
+        incoming().id == messageId &&
+        incoming().status == 'new' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(messageId) &&
+        isValidContactMessage(incoming()) &&
+        isAdmin() &&
+        incoming().id == existing().id &&
+        incoming().senderName == existing().senderName &&
+        incoming().senderEmail == existing().senderEmail &&
+        incoming().requestType == existing().requestType &&
+        incoming().appPackage == existing().appPackage &&
+        incoming().subject == existing().subject &&
+        incoming().message == existing().message &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if isValidId(messageId) && isAdmin();
+    }
+  }
+}
