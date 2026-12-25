@@ -3,17 +3,23 @@ import {
   ArrowRight,
   ArrowUpRight,
   Check,
+  FileText,
+  Film,
+  Image as ImageIcon,
+  Music,
   Search,
   ShieldCheck,
   X,
 } from 'lucide-react';
 import { UI_TEXT } from '../i18n';
 import { computePortfolioSummary, parseInstallsCount } from '../lib/appStats';
+import { formatFileSize } from '../lib/mediaHelpers';
 import {
   APP_CATEGORIES,
   AppRecord,
   DATA_CATEGORIES,
   Language,
+  MediaItem,
   PageRoute,
   SitePageData,
 } from '../types';
@@ -26,12 +32,13 @@ interface HomePageProps {
   brand: SitePageData;
   home: SitePageData;
   apps: AppRecord[];
+  mediaItems?: MediaItem[];
   loading: boolean;
   lang: Language;
-  onNavigate: (route: PageRoute, appSlug?: string) => void;
+  onNavigate: (route: PageRoute, slug?: string) => void;
 }
 
-export function HomePage({ brand, home, apps, loading, lang, onNavigate }: HomePageProps) {
+export function HomePage({ brand, home, apps, mediaItems = [], loading, lang, onNavigate }: HomePageProps) {
   const t = UI_TEXT[lang];
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
@@ -86,6 +93,7 @@ export function HomePage({ brand, home, apps, loading, lang, onNavigate }: HomeP
 
   const showHeroImage = home.meta.showHeroImage !== 'false';
   const showAppSummary = home.meta.showAppSummary !== 'false' && apps.length > 0;
+  const showMediaPreview = home.meta.showMediaOnHome !== 'false' && mediaItems.length > 0;
   const showHighlights = home.meta.showHighlights !== 'false';
   const showBottomCta = home.meta.showBottomCta !== 'false';
   const visibleHighlights = home.sections.filter((s) => s.visible);
@@ -469,6 +477,76 @@ export function HomePage({ brand, home, apps, loading, lang, onNavigate }: HomeP
           </div>
         )}
       </section>
+
+      {/* Optional Public Media & Downloads Strip */}
+      {showMediaPreview && (
+        <section className="py-12 border-t border-neutral-200">
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8">
+            <div>
+              <h2 className="text-2xl font-bold tracking-[-0.02em] text-neutral-950">
+                {lang === 'bn' ? 'মিডিয়া ও ডাউনলোড' : 'Media & Downloads'}
+              </h2>
+              <p className="mt-1.5 text-sm text-neutral-600">
+                {lang === 'bn'
+                  ? 'ছবি, অডিও, ভিডিও এবং শেয়ারেবল ফাইলসমূহ।'
+                  : 'Featured audio, video, images, and downloadable resources.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate('media')}
+              className="inline-flex items-center gap-1.5 text-sm font-medium text-teal-700 hover:text-teal-800 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              {lang === 'bn' ? 'সব দেখুন' : 'View all media'}
+              <ArrowRight className="w-4 h-4" />
+            </button>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+            {mediaItems.slice(0, 4).map((item) => {
+              const Icon =
+                item.mediaType === 'image'
+                  ? ImageIcon
+                  : item.mediaType === 'video'
+                    ? Film
+                    : item.mediaType === 'audio'
+                      ? Music
+                      : FileText;
+              const previewImg = item.mediaType === 'image' ? item.fileUrl : item.thumbnailUrl;
+              const sizeLabel = formatFileSize(item.fileSize);
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => onNavigate('media', item.id)}
+                  className="group text-left bg-white border border-neutral-200 rounded-xl overflow-hidden hover:border-neutral-400 transition-colors cursor-pointer flex flex-col"
+                >
+                  <div className="aspect-video w-full bg-neutral-100 border-b border-neutral-100 flex items-center justify-center overflow-hidden">
+                    {previewImg ? (
+                      <img
+                        src={previewImg}
+                        alt={item.title}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
+                      />
+                    ) : (
+                      <Icon className="w-7 h-7 text-neutral-400" />
+                    )}
+                  </div>
+                  <div className="p-4 flex-1 flex flex-col justify-between gap-1.5">
+                    <span className="text-[11px] font-medium text-neutral-500 capitalize tabular-nums">
+                      {item.mediaType}
+                      {sizeLabel ? ` · ${sizeLabel}` : ''}
+                    </span>
+                    <span className="text-sm font-semibold text-neutral-950 line-clamp-1 group-hover:text-teal-800">
+                      {item.title}
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* Editorial Standards / Highlights */}
       {showHighlights && visibleHighlights.length > 0 && (

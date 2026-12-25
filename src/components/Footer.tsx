@@ -59,6 +59,9 @@ export function Footer({ brand, lang, onToggleLang, onNavigate }: FooterProps) {
             <button type="button" onClick={() => onNavigate('policy')} className="text-neutral-600 hover:text-neutral-950 cursor-pointer">
               {pickLabel('navPolicy', t.navPolicy)}
             </button>
+            <button type="button" onClick={() => onNavigate('media')} className="text-neutral-600 hover:text-neutral-950 cursor-pointer">
+              {pickLabel('navMedia', t.navMedia)}
+            </button>
             <button type="button" onClick={() => onNavigate('about')} className="text-neutral-600 hover:text-neutral-950 cursor-pointer">
               {pickLabel('navAbout', t.navAbout)}
             </button>

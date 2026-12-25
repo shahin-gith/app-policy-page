@@ -2,8 +2,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { onAuthStateChanged, User } from 'firebase/auth';
 import { DEFAULT_SITE_PAGES } from './defaults';
 import { auth, PRIMARY_ADMIN_EMAIL, testConnection } from './firebase';
-import { fetchPublishedApps, fetchSitePages } from './lib/firestoreData';
-import { AppRecord, Language, PageRoute, SitePageData, SitePageId } from './types';
+import { fetchPublicMediaItems, fetchPublishedApps, fetchSitePages } from './lib/firestoreData';
+import { AppRecord, Language, MediaItem, PageRoute, SitePageData, SitePageId } from './types';
 import { AboutPage } from './components/AboutPage';
 import { AdminDashboard } from './components/admin/AdminDashboard';
 import { ContactPage } from './components/ContactPage';
@@ -11,17 +11,19 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { Footer } from './components/Footer';
 import { Header } from './components/Header';
 import { HomePage } from './components/HomePage';
+import { MediaLibraryPage } from './components/MediaLibraryPage';
 import { PolicyPage } from './components/PolicyPage';
 import { TermsPage } from './components/TermsPage';
 
-function parseInitialState(): { route: PageRoute; appSlug: string; lang: Language } {
+function parseInitialState(): { route: PageRoute; appSlug: string; mediaSlug: string; lang: Language } {
   const params = new URLSearchParams(window.location.search);
   const rawPage = (params.get('page') || 'home').toLowerCase();
-  const validRoutes: PageRoute[] = ['home', 'policy', 'about', 'terms', 'contact', 'admin'];
+  const validRoutes: PageRoute[] = ['home', 'policy', 'media', 'about', 'terms', 'contact', 'admin'];
   const route: PageRoute = validRoutes.includes(rawPage as PageRoute)
     ? (rawPage as PageRoute)
     : 'home';
   const appSlug = params.get('app') || '';
+  const mediaSlug = params.get('item') || '';
   const urlLang = params.get('lang');
   const savedLang = typeof window !== 'undefined' ? window.localStorage.getItem('apppolicy_lang') : null;
   const lang: Language = urlLang === 'bn' || urlLang === 'en'
@@ -29,13 +31,14 @@ function parseInitialState(): { route: PageRoute; appSlug: string; lang: Languag
     : savedLang === 'bn'
       ? 'bn'
       : 'en';
-  return { route, appSlug, lang };
+  return { route, appSlug, mediaSlug, lang };
 }
 
 export default function App() {
   const initial = parseInitialState();
   const [route, setRoute] = useState<PageRoute>(initial.route);
   const [appSlug, setAppSlug] = useState<string>(initial.appSlug);
+  const [mediaSlug, setMediaSlug] = useState<string>(initial.mediaSlug);
   const [lang, setLang] = useState<Language>(initial.lang);
 
   const [authReady, setAuthReady] = useState(false);
@@ -43,20 +46,33 @@ export default function App() {
 
   const [sitePages, setSitePages] = useState<Record<SitePageId, SitePageData>>(DEFAULT_SITE_PAGES);
   const [apps, setApps] = useState<AppRecord[]>([]);
+  const [mediaItems, setMediaItems] = useState<MediaItem[]>([]);
   const [loadingApps, setLoadingApps] = useState(true);
 
-  const syncUrl = useCallback((nextRoute: PageRoute, nextAppSlug = '', nextLang = lang) => {
+  const syncUrl = useCallback((nextRoute: PageRoute, nextSlug = '', nextLang = lang) => {
     const url = new URL(window.location.href);
     if (nextRoute === 'home') {
       url.searchParams.delete('page');
     } else {
       url.searchParams.set('page', nextRoute);
     }
-    if (nextAppSlug) {
-      url.searchParams.set('app', nextAppSlug);
-    } else {
+
+    if (nextRoute === 'media') {
       url.searchParams.delete('app');
+      if (nextSlug) {
+        url.searchParams.set('item', nextSlug);
+      } else {
+        url.searchParams.delete('item');
+      }
+    } else {
+      url.searchParams.delete('item');
+      if (nextSlug) {
+        url.searchParams.set('app', nextSlug);
+      } else {
+        url.searchParams.delete('app');
+      }
     }
+
     if (nextLang === 'bn') {
       url.searchParams.set('lang', 'bn');
     } else {
@@ -66,10 +82,16 @@ export default function App() {
   }, [lang]);
 
   const handleNavigate = useCallback(
-    (nextRoute: PageRoute, nextAppSlug = '') => {
+    (nextRoute: PageRoute, nextSlug = '') => {
       setRoute(nextRoute);
-      setAppSlug(nextAppSlug);
-      syncUrl(nextRoute, nextAppSlug, lang);
+      if (nextRoute === 'media') {
+        setMediaSlug(nextSlug);
+        setAppSlug('');
+      } else {
+        setAppSlug(nextSlug);
+        setMediaSlug('');
+      }
+      syncUrl(nextRoute, nextSlug, lang);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     },
     [lang, syncUrl],
@@ -83,18 +105,20 @@ export default function App() {
     } catch {
       // ignore storage errors
     }
-    syncUrl(route, appSlug, nextLang);
-  }, [appSlug, lang, route, syncUrl]);
+    syncUrl(route, route === 'media' ? mediaSlug : appSlug, nextLang);
+  }, [appSlug, lang, mediaSlug, route, syncUrl]);
 
   const loadPublicData = useCallback(async () => {
     setLoadingApps(true);
     try {
-      const [pagesData, publishedApps] = await Promise.all([
+      const [pagesData, publishedApps, publicMedia] = await Promise.all([
         fetchSitePages().catch(() => DEFAULT_SITE_PAGES),
         fetchPublishedApps().catch(() => [] as AppRecord[]),
+        fetchPublicMediaItems().catch(() => [] as MediaItem[]),
       ]);
       setSitePages(pagesData);
       setApps(publishedApps);
+      setMediaItems(publicMedia);
     } finally {
       setLoadingApps(false);
     }
@@ -118,6 +142,7 @@ export default function App() {
       const state = parseInitialState();
       setRoute(state.route);
       setAppSlug(state.appSlug);
+      setMediaSlug(state.mediaSlug);
       setLang(state.lang);
     };
     window.addEventListener('popstate', onPopState);
@@ -129,6 +154,7 @@ export default function App() {
     const pageLabels: Record<PageRoute, string> = {
       home: brandName,
       policy: `${sitePages.privacy.title} — ${brandName}`,
+      media: `Media — ${brandName}`,
       about: `${sitePages.about.title} — ${brandName}`,
       terms: `${sitePages.terms.title} — ${brandName}`,
       contact: `${sitePages.contact.title} — ${brandName}`,
@@ -158,6 +184,7 @@ export default function App() {
               brand={sitePages.brand}
               home={sitePages.home}
               apps={apps}
+              mediaItems={mediaItems}
               loading={loadingApps}
               lang={lang}
               onNavigate={handleNavigate}
@@ -176,6 +203,22 @@ export default function App() {
                 syncUrl('policy', slug, lang);
               }}
               onNavigate={handleNavigate}
+            />
+          )}
+
+          {route === 'media' && (
+            <MediaLibraryPage
+              brand={sitePages.brand}
+              mediaItems={mediaItems}
+              selectedSlug={mediaSlug}
+              loading={loadingApps}
+              lang={lang}
+              onSelectSlug={(slug) => {
+                setMediaSlug(slug);
+                syncUrl('media', slug, lang);
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              onNavigate={(r) => handleNavigate(r)}
             />
           )}
 

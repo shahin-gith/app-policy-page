@@ -4,6 +4,7 @@ export const UI_TEXT: Record<Language, Record<string, string>> = {
   en: {
     navHome: 'Home',
     navPolicy: 'Privacy',
+    navMedia: 'Media',
     navAbout: 'About',
     navTerms: 'Terms',
     navContact: 'Contact',
@@ -77,6 +78,7 @@ export const UI_TEXT: Record<Language, Record<string, string>> = {
   bn: {
     navHome: 'হোম',
     navPolicy: 'পলিসি',
+    navMedia: 'মিডিয়া',
     navAbout: 'অ্যাবাউট',
     navTerms: 'টার্মস',
     navContact: 'যোগাযোগ',

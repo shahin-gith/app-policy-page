@@ -162,6 +162,38 @@ service cloud.firestore {
       data.updatedAt is timestamp;
     }
 
+    function isValidMediaItem(data) {
+      return data.keys().hasAll([
+        'id', 'title', 'description', 'mediaType', 'sourceKind', 'fileUrl',
+        'storageFileName', 'originalFileName', 'mimeType', 'fileSize',
+        'thumbnailUrl', 'visibility', 'allowDownload', 'ownerId',
+        'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'title', 'description', 'mediaType', 'sourceKind', 'fileUrl',
+        'storageFileName', 'originalFileName', 'mimeType', 'fileSize',
+        'thumbnailUrl', 'visibility', 'allowDownload', 'ownerId',
+        'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.id) &&
+      isNonEmptyStringBounded(data.title, 160) &&
+      isStringBounded(data.description, 2000) &&
+      data.mediaType in ['image', 'audio', 'video', 'file'] &&
+      data.sourceKind in ['upload', 'url'] &&
+      isNonEmptyStringBounded(data.fileUrl, 1000) &&
+      (data.fileUrl.matches('^https://.*') || data.fileUrl.matches('^/api/media/file/.*')) &&
+      isStringBounded(data.storageFileName, 200) &&
+      isStringBounded(data.originalFileName, 240) &&
+      isStringBounded(data.mimeType, 120) &&
+      data.fileSize is number && data.fileSize >= 0 && data.fileSize <= 104857600 &&
+      isStringBounded(data.thumbnailUrl, 1000) &&
+      data.visibility in ['public', 'unlisted', 'draft'] &&
+      data.allowDownload is bool &&
+      isValidId(data.ownerId) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
     // ---- Collections ----
     match /admins/{uid} {
       allow get: if isValidId(uid) && isSignedIn() && (request.auth.uid == uid || isAdmin());
@@ -253,6 +285,31 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
       allow delete: if isValidId(messageId) && isAdmin();
+    }
+
+    match /media_items/{itemId} {
+      allow get: if isValidId(itemId) && (existing().visibility in ['public', 'unlisted'] || isAdmin());
+      allow list: if resource.data.visibility == 'public' || isAdmin();
+      allow create: if isValidId(itemId) &&
+        isValidMediaItem(incoming()) &&
+        incoming().id == itemId &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+      allow update: if isValidId(itemId) &&
+        isValidMediaItem(incoming()) &&
+        isAdmin() &&
+        incoming().id == existing().id &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'description', 'mediaType', 'sourceKind', 'fileUrl',
+          'storageFileName', 'originalFileName', 'mimeType', 'fileSize',
+          'thumbnailUrl', 'visibility', 'allowDownload', 'updatedAt'
+        ]);
+      allow delete: if isValidId(itemId) && isAdmin();
     }
   }
 }

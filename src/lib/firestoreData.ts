@@ -19,6 +19,10 @@ import {
   ContactMessage,
   ContactRequestType,
   ContactStatus,
+  MediaItem,
+  MediaSourceKind,
+  MediaType,
+  MediaVisibility,
   PageSection,
   SitePageData,
   SitePageId,
@@ -411,5 +415,275 @@ export async function ensureAdminMarker(): Promise<void> {
     }
   } catch {
     // Non-blocking: primary email rule grants access even if marker creation isn't needed
+  }
+}
+
+// ---- Media & Files Management ----
+
+function normalizeMediaFileUrl(raw: unknown): string {
+  const s = clampStr(raw, 1000);
+  if (!s) return '';
+  if (s.startsWith('/api/media/file/')) return s;
+  try {
+    const parsed = new URL(s);
+    if (parsed.protocol === 'https:') {
+      return parsed.toString().slice(0, 1000);
+    }
+    return '';
+  } catch {
+    return '';
+  }
+}
+
+function normalizeThumbnailUrl(raw: unknown): string {
+  const s = clampStr(raw, 1000);
+  if (!s) return '';
+  if (s.startsWith('/api/media/file/') || s.startsWith('/src/assets/')) return s;
+  try {
+    const parsed = new URL(s);
+    if (parsed.protocol === 'https:') {
+      return parsed.toString().slice(0, 1000);
+    }
+    return '';
+  } catch {
+    return '';
+  }
+}
+
+function sortMediaItemsNewest(list: MediaItem[]): MediaItem[] {
+  const toMs = (val: unknown): number => {
+    if (!val) return 0;
+    if (typeof val === 'string') return Date.parse(val) || 0;
+    if (typeof val === 'object' && val !== null && 'toMillis' in val && typeof (val as { toMillis: unknown }).toMillis === 'function') {
+      return (val as { toMillis: () => number }).toMillis();
+    }
+    return 0;
+  };
+  return [...list].sort((a, b) => {
+    const diff = toMs(b.createdAt) - toMs(a.createdAt);
+    if (diff !== 0) return diff;
+    return a.title.localeCompare(b.title);
+  });
+}
+
+export async function fetchPublicMediaItems(): Promise<MediaItem[]> {
+  try {
+    const q = query(
+      collection(db, 'media_items'),
+      where('visibility', '==', 'public'),
+      limit(60),
+    );
+    const snap = await getDocs(q);
+    const list: MediaItem[] = [];
+    snap.forEach((docSnap) => {
+      list.push(docSnap.data() as MediaItem);
+    });
+    return sortMediaItemsNewest(list);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'media_items');
+  }
+}
+
+export async function fetchMediaItemBySlug(slug: string): Promise<MediaItem | null> {
+  const cleanId = slug.trim();
+  if (!cleanId || !/^[a-zA-Z0-9_\-]+$/.test(cleanId) || cleanId.length > 128) {
+    return null;
+  }
+  try {
+    const snap = await getDoc(doc(db, 'media_items', cleanId));
+    if (!snap.exists()) return null;
+    return snap.data() as MediaItem;
+  } catch {
+    // Missing or draft (permission-denied) should render a clean not-found view
+    return null;
+  }
+}
+
+export async function fetchAllMediaForAdmin(): Promise<MediaItem[]> {
+  try {
+    const q = query(collection(db, 'media_items'), limit(100));
+    const snap = await getDocs(q);
+    const list: MediaItem[] = [];
+    snap.forEach((docSnap) => {
+      list.push(docSnap.data() as MediaItem);
+    });
+    return sortMediaItemsNewest(list);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'media_items');
+  }
+}
+
+export async function uploadMediaFile(file: File): Promise<{
+  storageFileName: string;
+  originalFileName: string;
+  fileUrl: string;
+  mimeType: string;
+  mediaType: MediaType;
+  fileSize: number;
+}> {
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error('You must be signed in as admin to upload files.');
+  }
+  const idToken = await user.getIdToken();
+  const resp = await fetch('/api/media/upload', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${idToken}`,
+      'X-File-Name': encodeURIComponent(file.name),
+      'Content-Type': file.type || 'application/octet-stream',
+    },
+    body: file,
+  });
+
+  const data = (await resp.json().catch(() => ({}))) as {
+    error?: string;
+    storageFileName?: string;
+    originalFileName?: string;
+    fileUrl?: string;
+    mimeType?: string;
+    mediaType?: MediaType;
+    fileSize?: number;
+  };
+
+  if (!resp.ok || !data.fileUrl || !data.storageFileName) {
+    throw new Error(data.error || 'File upload failed. Please try again.');
+  }
+
+  return {
+    storageFileName: data.storageFileName,
+    originalFileName: data.originalFileName || file.name,
+    fileUrl: data.fileUrl,
+    mimeType: data.mimeType || file.type || 'application/octet-stream',
+    mediaType: data.mediaType || 'file',
+    fileSize: Number(data.fileSize) || file.size,
+  };
+}
+
+export async function deleteUploadedMediaFile(storageFileName: string): Promise<void> {
+  if (!storageFileName) return;
+  const user = auth.currentUser;
+  if (!user) return;
+  try {
+    const idToken = await user.getIdToken();
+    await fetch(`/api/media/file/${encodeURIComponent(storageFileName)}`, {
+      method: 'DELETE',
+      headers: {
+        Authorization: `Bearer ${idToken}`,
+      },
+    });
+  } catch {
+    // Non-blocking cleanup
+  }
+}
+
+export async function saveMediaItem(
+  input: Omit<MediaItem, 'ownerId' | 'createdAt' | 'updatedAt'>,
+  isExisting: boolean,
+): Promise<MediaItem> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('You must be signed in as admin to manage media.');
+
+  const title = clampStr(input.title, 160);
+  if (!title) throw new Error('Title is required.');
+
+  const validId = slugifyId(input.id || title, 'media');
+  const fileUrl = normalizeMediaFileUrl(input.fileUrl);
+  if (!fileUrl) {
+    throw new Error('Please upload a file or provide a valid https:// media URL.');
+  }
+
+  const mediaType: MediaType =
+    input.mediaType === 'image' ||
+    input.mediaType === 'audio' ||
+    input.mediaType === 'video'
+      ? input.mediaType
+      : 'file';
+
+  const sourceKind: MediaSourceKind = input.sourceKind === 'upload' ? 'upload' : 'url';
+
+  const visibility: MediaVisibility =
+    input.visibility === 'unlisted' || input.visibility === 'draft'
+      ? input.visibility
+      : 'public';
+
+  const rawSize = Number(input.fileSize);
+  const fileSize =
+    Number.isFinite(rawSize) && rawSize >= 0
+      ? Math.min(Math.round(rawSize), 104857600)
+      : 0;
+
+  const cleanFields = {
+    title,
+    description: clampStr(input.description, 2000),
+    mediaType,
+    sourceKind,
+    fileUrl,
+    storageFileName: sourceKind === 'upload' ? clampStr(input.storageFileName, 200) : '',
+    originalFileName: clampStr(input.originalFileName, 240),
+    mimeType: clampStr(input.mimeType, 120),
+    fileSize,
+    thumbnailUrl: normalizeThumbnailUrl(input.thumbnailUrl),
+    visibility,
+    allowDownload: Boolean(input.allowDownload),
+  };
+
+  const docRef = doc(db, 'media_items', validId);
+  try {
+    if (isExisting) {
+      await updateDoc(docRef, {
+        ...cleanFields,
+        updatedAt: serverTimestamp(),
+      });
+      const updated = await getDoc(docRef);
+      return updated.data() as MediaItem;
+    }
+
+    try {
+      const existingSnap = await getDoc(docRef);
+      if (existingSnap.exists()) {
+        throw new Error(`A media item with URL slug "${validId}" already exists. Choose a different slug.`);
+      }
+    } catch (checkErr) {
+      if (checkErr instanceof Error && checkErr.message.includes('already exists')) {
+        throw checkErr;
+      }
+      // Continue to setDoc; Firestore rules will still enforce create authorization.
+    }
+
+    const createPayload = {
+      id: validId,
+      ...cleanFields,
+      ownerId: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    await setDoc(docRef, createPayload);
+    return {
+      ...createPayload,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('already exists')) {
+      throw error;
+    }
+    handleFirestoreError(
+      error,
+      isExisting ? OperationType.UPDATE : OperationType.CREATE,
+      `media_items/${validId}`,
+    );
+  }
+}
+
+export async function deleteMediaItem(item: MediaItem): Promise<void> {
+  const docRef = doc(db, 'media_items', item.id);
+  try {
+    await deleteDoc(docRef);
+    if (item.sourceKind === 'upload' && item.storageFileName) {
+      await deleteUploadedMediaFile(item.storageFileName);
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `media_items/${item.id}`);
   }
 }

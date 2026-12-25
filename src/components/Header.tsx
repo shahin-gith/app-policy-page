@@ -22,6 +22,7 @@ export function Header({ brand, activeRoute, lang, isAdminSignedIn, onNavigate }
   const links: { route: PageRoute; label: string }[] = [
     { route: 'home', label: pickLabel('navHome', t.navHome) },
     { route: 'policy', label: pickLabel('navPolicy', t.navPolicy) },
+    { route: 'media', label: pickLabel('navMedia', t.navMedia) },
     { route: 'about', label: pickLabel('navAbout', t.navAbout) },
     { route: 'terms', label: pickLabel('navTerms', t.navTerms) },
     { route: 'contact', label: pickLabel('navContact', lang === 'bn' ? 'ফিডব্যাক' : 'Feedback') },

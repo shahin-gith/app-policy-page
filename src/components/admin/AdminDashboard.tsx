@@ -5,6 +5,7 @@ import {
   Copy,
   Edit3,
   ExternalLink,
+  FolderOpen,
   Inbox,
   LayoutGrid,
   LogOut,
@@ -38,9 +39,10 @@ import {
 } from '../../types';
 import { AppIcon } from '../AppIcon';
 import { AppFormModal } from './AppFormModal';
+import { MediaManager } from './MediaManager';
 import { PageCustomizer } from './PageCustomizer';
 
-type AdminTab = 'overview' | 'apps' | 'pages' | 'inbox';
+type AdminTab = 'overview' | 'apps' | 'media' | 'pages' | 'inbox';
 
 interface AdminDashboardProps {
   user: User | null;
@@ -49,7 +51,7 @@ interface AdminDashboardProps {
   lang: Language;
   onSitePagesChange: (next: Record<SitePageId, SitePageData>) => void;
   onPublishedAppsChanged: () => void;
-  onNavigate: (route: PageRoute, appSlug?: string) => void;
+  onNavigate: (route: PageRoute, slug?: string) => void;
 }
 
 export function AdminDashboard({
@@ -321,6 +323,7 @@ export function AdminDashboard({
           [
             { id: 'overview', label: lang === 'bn' ? 'ওভারভিউ' : 'Overview', icon: LayoutGrid },
             { id: 'apps', label: `${lang === 'bn' ? 'অ্যাপসমূহ' : 'Apps'} (${apps.length})`, icon: Smartphone },
+            { id: 'media', label: lang === 'bn' ? 'মিডিয়া ও ফাইল' : 'Media & Files', icon: FolderOpen },
             { id: 'pages', label: lang === 'bn' ? 'পেইজ কাস্টমাইজ' : 'Customize Pages', icon: Settings2 },
             {
               id: 'inbox',
@@ -561,6 +564,15 @@ export function AdminDashboard({
             </div>
           )}
         </div>
+      )}
+
+      {/* Media & Files Manager Tab */}
+      {tab === 'media' && (
+        <MediaManager
+          lang={lang}
+          onPublicMediaChanged={onPublishedAppsChanged}
+          onOpenMediaPage={(slug) => onNavigate('media', slug)}
+        />
       )}
 
       {/* Customize Pages Tab */}

@@ -1,6 +1,6 @@
 export type Language = 'en' | 'bn';
 
-export type PageRoute = 'home' | 'policy' | 'about' | 'terms' | 'contact' | 'admin';
+export type PageRoute = 'home' | 'policy' | 'media' | 'about' | 'terms' | 'contact' | 'admin';
 
 export type SitePageId = 'brand' | 'home' | 'privacy' | 'about' | 'terms' | 'contact';
 
@@ -82,6 +82,31 @@ export interface ContactMessage {
   subject: string;
   message: string;
   status: ContactStatus;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export type MediaType = 'image' | 'audio' | 'video' | 'file';
+
+export type MediaSourceKind = 'upload' | 'url';
+
+export type MediaVisibility = 'public' | 'unlisted' | 'draft';
+
+export interface MediaItem {
+  id: string;
+  title: string;
+  description: string;
+  mediaType: MediaType;
+  sourceKind: MediaSourceKind;
+  fileUrl: string;
+  storageFileName: string;
+  originalFileName: string;
+  mimeType: string;
+  fileSize: number;
+  thumbnailUrl: string;
+  visibility: MediaVisibility;
+  allowDownload: boolean;
+  ownerId?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
