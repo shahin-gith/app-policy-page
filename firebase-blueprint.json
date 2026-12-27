@@ -498,6 +498,81 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "SharedPolicy": {
+      "title": "SharedPolicy",
+      "description": "Publicly or admin-created shareable privacy policy page generated from app details and optional reference Play Store app link.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "appName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "packageName": { "type": "string", "maxLength": 150 },
+        "developerName": { "type": "string", "maxLength": 120 },
+        "category": { "type": "string", "maxLength": 80 },
+        "referenceUrl": { "type": "string", "maxLength": 500 },
+        "shortDescription": { "type": "string", "maxLength": 400 },
+        "collectsNoData": { "type": "boolean" },
+        "dataCategories": { "type": "array", "description": "Up to 25 data category IDs." },
+        "dataUsagePurposes": { "type": "array", "description": "Up to 15 data usage purpose IDs." },
+        "permissions": { "type": "array", "description": "Up to 25 Android permission IDs." },
+        "thirdPartySdks": { "type": "array", "description": "Up to 20 third-party SDK IDs." },
+        "dataEncryptedInTransit": { "type": "boolean" },
+        "userCanRequestDeletion": { "type": "boolean" },
+        "dataRetentionPeriod": { "type": "string", "maxLength": 200 },
+        "dataDeletionInfo": { "type": "string", "maxLength": 1500 },
+        "childrenPrivacyNote": { "type": "string", "maxLength": 800 },
+        "targetAudience": { "type": "string", "maxLength": 80 },
+        "hasAds": { "type": "boolean" },
+        "hasInAppPurchases": { "type": "boolean" },
+        "customPolicyAddendum": { "type": "string", "maxLength": 4000 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "subtitle": { "type": "string", "maxLength": 600 },
+        "intro": { "type": "string", "maxLength": 4000 },
+        "lastUpdated": { "type": "string", "maxLength": 40 },
+        "jurisdiction": { "type": "string", "maxLength": 160 },
+        "deletionHeading": { "type": "string", "maxLength": 200 },
+        "deletionSummary": { "type": "string", "maxLength": 2000 },
+        "sections": { "type": "array", "description": "Up to 20 privacy policy sections." },
+        "isPublic": { "type": "boolean" },
+        "createdByAdmin": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "appName",
+        "packageName",
+        "developerName",
+        "category",
+        "referenceUrl",
+        "shortDescription",
+        "collectsNoData",
+        "dataCategories",
+        "dataUsagePurposes",
+        "permissions",
+        "thirdPartySdks",
+        "dataEncryptedInTransit",
+        "userCanRequestDeletion",
+        "dataRetentionPeriod",
+        "dataDeletionInfo",
+        "childrenPrivacyNote",
+        "targetAudience",
+        "hasAds",
+        "hasInAppPurchases",
+        "customPolicyAddendum",
+        "title",
+        "subtitle",
+        "intro",
+        "lastUpdated",
+        "jurisdiction",
+        "deletionHeading",
+        "deletionSummary",
+        "sections",
+        "isPublic",
+        "createdByAdmin",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -524,6 +599,10 @@
     "/app_policies/{appId}": {
       "schema": { "$ref": "#/entities/AppPolicy" },
       "description": "Per-app custom privacy policy pages generated from Play Store analysis and editable independently."
+    },
+    "/shared_policies/{shareId}": {
+      "schema": { "$ref": "#/entities/SharedPolicy" },
+      "description": "Shareable privacy policy pages created via the public or admin policy builder with demo preview."
     }
   }
 }

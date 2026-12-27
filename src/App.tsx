@@ -15,7 +15,13 @@ import { MediaLibraryPage } from './components/MediaLibraryPage';
 import { PolicyPage } from './components/PolicyPage';
 import { TermsPage } from './components/TermsPage';
 
-function parseInitialState(): { route: PageRoute; appSlug: string; mediaSlug: string; lang: Language } {
+function parseInitialState(): {
+  route: PageRoute;
+  appSlug: string;
+  mediaSlug: string;
+  shareSlug: string;
+  lang: Language;
+} {
   const params = new URLSearchParams(window.location.search);
   const rawPage = (params.get('page') || 'home').toLowerCase();
   const validRoutes: PageRoute[] = ['home', 'policy', 'media', 'about', 'terms', 'contact', 'admin'];
@@ -24,6 +30,7 @@ function parseInitialState(): { route: PageRoute; appSlug: string; mediaSlug: st
     : 'home';
   const appSlug = params.get('app') || '';
   const mediaSlug = params.get('item') || '';
+  const shareSlug = params.get('share') || '';
   const urlLang = params.get('lang');
   const savedLang = typeof window !== 'undefined' ? window.localStorage.getItem('apppolicy_lang') : null;
   const lang: Language = urlLang === 'bn' || urlLang === 'en'
@@ -31,7 +38,7 @@ function parseInitialState(): { route: PageRoute; appSlug: string; mediaSlug: st
     : savedLang === 'bn'
       ? 'bn'
       : 'en';
-  return { route, appSlug, mediaSlug, lang };
+  return { route, appSlug, mediaSlug, shareSlug, lang };
 }
 
 export default function App() {
@@ -39,6 +46,7 @@ export default function App() {
   const [route, setRoute] = useState<PageRoute>(initial.route);
   const [appSlug, setAppSlug] = useState<string>(initial.appSlug);
   const [mediaSlug, setMediaSlug] = useState<string>(initial.mediaSlug);
+  const [shareSlug, setShareSlug] = useState<string>(initial.shareSlug);
   const [lang, setLang] = useState<Language>(initial.lang);
 
   const [authReady, setAuthReady] = useState(false);
@@ -49,41 +57,51 @@ export default function App() {
   const [mediaItems, setMediaItems] = useState<MediaItem[]>([]);
   const [loadingApps, setLoadingApps] = useState(true);
 
-  const syncUrl = useCallback((nextRoute: PageRoute, nextSlug = '', nextLang = lang) => {
-    const url = new URL(window.location.href);
-    if (nextRoute === 'home') {
-      url.searchParams.delete('page');
-    } else {
-      url.searchParams.set('page', nextRoute);
-    }
+  const syncUrl = useCallback(
+    (nextRoute: PageRoute, nextSlug = '', nextLang = lang, nextShare = '') => {
+      const url = new URL(window.location.href);
+      if (nextRoute === 'home') {
+        url.searchParams.delete('page');
+      } else {
+        url.searchParams.set('page', nextRoute);
+      }
 
-    if (nextRoute === 'media') {
-      url.searchParams.delete('app');
-      if (nextSlug) {
-        url.searchParams.set('item', nextSlug);
+      if (nextRoute === 'media') {
+        url.searchParams.delete('app');
+        url.searchParams.delete('share');
+        if (nextSlug) {
+          url.searchParams.set('item', nextSlug);
+        } else {
+          url.searchParams.delete('item');
+        }
+      } else if (nextRoute === 'policy' && nextShare) {
+        url.searchParams.delete('item');
+        url.searchParams.delete('app');
+        url.searchParams.set('share', nextShare);
       } else {
         url.searchParams.delete('item');
+        url.searchParams.delete('share');
+        if (nextSlug) {
+          url.searchParams.set('app', nextSlug);
+        } else {
+          url.searchParams.delete('app');
+        }
       }
-    } else {
-      url.searchParams.delete('item');
-      if (nextSlug) {
-        url.searchParams.set('app', nextSlug);
-      } else {
-        url.searchParams.delete('app');
-      }
-    }
 
-    if (nextLang === 'bn') {
-      url.searchParams.set('lang', 'bn');
-    } else {
-      url.searchParams.delete('lang');
-    }
-    window.history.pushState({}, '', url.toString());
-  }, [lang]);
+      if (nextLang === 'bn') {
+        url.searchParams.set('lang', 'bn');
+      } else {
+        url.searchParams.delete('lang');
+      }
+      window.history.pushState({}, '', url.toString());
+    },
+    [lang],
+  );
 
   const handleNavigate = useCallback(
     (nextRoute: PageRoute, nextSlug = '') => {
       setRoute(nextRoute);
+      setShareSlug('');
       if (nextRoute === 'media') {
         setMediaSlug(nextSlug);
         setAppSlug('');
@@ -91,7 +109,7 @@ export default function App() {
         setAppSlug(nextSlug);
         setMediaSlug('');
       }
-      syncUrl(nextRoute, nextSlug, lang);
+      syncUrl(nextRoute, nextSlug, lang, '');
       window.scrollTo({ top: 0, behavior: 'smooth' });
     },
     [lang, syncUrl],
@@ -105,8 +123,8 @@ export default function App() {
     } catch {
       // ignore storage errors
     }
-    syncUrl(route, route === 'media' ? mediaSlug : appSlug, nextLang);
-  }, [appSlug, lang, mediaSlug, route, syncUrl]);
+    syncUrl(route, route === 'media' ? mediaSlug : appSlug, nextLang, route === 'policy' ? shareSlug : '');
+  }, [appSlug, lang, mediaSlug, route, shareSlug, syncUrl]);
 
   const loadPublicData = useCallback(async () => {
     setLoadingApps(true);
@@ -143,6 +161,7 @@ export default function App() {
       setRoute(state.route);
       setAppSlug(state.appSlug);
       setMediaSlug(state.mediaSlug);
+      setShareSlug(state.shareSlug);
       setLang(state.lang);
     };
     window.addEventListener('popstate', onPopState);
@@ -203,17 +222,26 @@ export default function App() {
               privacy={sitePages.privacy}
               apps={apps}
               selectedAppSlug={appSlug}
+              shareSlug={shareSlug}
               lang={lang}
               isAdminSignedIn={isAdminSignedIn}
               onSelectApp={(slug) => {
+                setShareSlug('');
                 setAppSlug(slug);
-                syncUrl('policy', slug, lang);
+                syncUrl('policy', slug, lang, '');
+              }}
+              onSelectShare={(nextShareId) => {
+                setAppSlug('');
+                setShareSlug(nextShareId);
+                syncUrl('policy', '', lang, nextShareId);
+                window.scrollTo({ top: 0, behavior: 'smooth' });
               }}
               onNavigate={handleNavigate}
               onOfficialAppSaved={async (savedSlug) => {
                 await loadPublicData();
+                setShareSlug('');
                 setAppSlug(savedSlug);
-                syncUrl('policy', savedSlug, lang);
+                syncUrl('policy', savedSlug, lang, '');
               }}
             />
           )}

@@ -684,6 +684,30 @@ interface PolicyGenerationInput {
   hasInAppPurchases: boolean;
   dataSafetySnippet: string;
   policyLang: 'en' | 'bn';
+  referenceContext?: {
+    name: string;
+    category: string;
+    shortDescription: string;
+    fullDescription: string;
+    features: string[];
+    hasAds: boolean;
+    hasInAppPurchases: boolean;
+    dataSafetySnippet: string;
+  } | null;
+  userDisclosures?: {
+    collectsNoData?: boolean;
+    dataCategories?: string[];
+    dataUsagePurposes?: string[];
+    permissions?: string[];
+    thirdPartySdks?: string[];
+    dataEncryptedInTransit?: boolean;
+    userCanRequestDeletion?: boolean;
+    dataRetentionPeriod?: string;
+    dataDeletionInfo?: string;
+    targetAudience?: string;
+    childrenPrivacyNote?: string;
+    customPolicyAddendum?: string;
+  };
 }
 
 interface GeneratedPolicyResult {
@@ -721,13 +745,56 @@ async function generateAppPolicyWithGemini(
     httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
   });
 
+  const ud = input.userDisclosures;
+  const userDisclosureLines: string[] = [];
+  if (ud) {
+    if (ud.collectsNoData === true) userDisclosureLines.push('- User declared: Collects NO personal data');
+    if (ud.dataCategories && ud.dataCategories.length > 0) {
+      userDisclosureLines.push(`- User-selected dataCategories (MUST include): ${ud.dataCategories.join(', ')}`);
+    }
+    if (ud.dataUsagePurposes && ud.dataUsagePurposes.length > 0) {
+      userDisclosureLines.push(`- User-selected dataUsagePurposes (MUST include): ${ud.dataUsagePurposes.join(', ')}`);
+    }
+    if (ud.permissions && ud.permissions.length > 0) {
+      userDisclosureLines.push(`- User-selected permissions (MUST include): ${ud.permissions.join(', ')}`);
+    }
+    if (ud.thirdPartySdks && ud.thirdPartySdks.length > 0) {
+      userDisclosureLines.push(`- User-selected thirdPartySdks (MUST include): ${ud.thirdPartySdks.join(', ')}`);
+    }
+    if (typeof ud.dataEncryptedInTransit === 'boolean') {
+      userDisclosureLines.push(`- Encrypted in transit: ${ud.dataEncryptedInTransit ? 'Yes' : 'No'}`);
+    }
+    if (typeof ud.userCanRequestDeletion === 'boolean') {
+      userDisclosureLines.push(`- User can request deletion: ${ud.userCanRequestDeletion ? 'Yes' : 'No'}`);
+    }
+    if (ud.dataRetentionPeriod) userDisclosureLines.push(`- Retention period note: ${ud.dataRetentionPeriod}`);
+    if (ud.dataDeletionInfo) userDisclosureLines.push(`- Deletion instructions note: ${ud.dataDeletionInfo}`);
+    if (ud.targetAudience) userDisclosureLines.push(`- Target audience: ${ud.targetAudience}`);
+    if (ud.childrenPrivacyNote) userDisclosureLines.push(`- Children privacy note: ${ud.childrenPrivacyNote}`);
+    if (ud.customPolicyAddendum) userDisclosureLines.push(`- Extra custom note from user: ${ud.customPolicyAddendum}`);
+  }
+
+  const ref = input.referenceContext;
+  const refBlock = ref
+    ? [
+        ``,
+        `REFERENCE APP FOR IDEA & STRUCTURE ONLY (CRITICAL: Do NOT copy the reference app's name, package ID, or developer name into the output. Use it ONLY to understand typical features, permissions, SDKs, and data practices for this type of app, then write the entire policy exclusively for "${input.appName || input.packageName}"):`,
+        `- Reference Category: ${ref.category}`,
+        `- Reference Has Ads: ${ref.hasAds ? 'Yes' : 'No'} | In-App Purchases: ${ref.hasInAppPurchases ? 'Yes' : 'No'}`,
+        ref.shortDescription ? `- Reference Summary: ${ref.shortDescription}` : '',
+        ref.features.length > 0 ? `- Reference Features: ${ref.features.slice(0, 10).join('; ')}` : '',
+        ref.dataSafetySnippet ? `- Reference Data Safety: ${ref.dataSafetySnippet}` : '',
+        ref.fullDescription ? `- Reference Description (excerpt):\n${ref.fullDescription.slice(0, 1800)}` : '',
+      ].filter(Boolean)
+    : [];
+
   const analysisPrompt = [
     `Analyze this Android application and generate a tailored, Google Play User Data Policy–compliant Privacy Policy specifically for this app.`,
     `Do NOT include personal email addresses inside the generated policy text unless explicitly instructed—direct users to the portal's Feedback / Data Deletion Request form instead.`,
     `Write all prose fields (title, subtitle, intro, deletionHeading, deletionSummary, dataRetentionPeriod, dataDeletionInfo, childrenPrivacyNote, customPolicyAddendum, and policySections headings/bodies) in ${input.policyLang === 'bn' ? 'Bengali (বাংলা)' : 'clear, professional English'}.`,
     `Keep array IDs strictly from the allowed ID lists.`,
     ``,
-    `APP DETAILS:`,
+    `YOUR APP DETAILS (use these EXACT identity details in the policy):`,
     `- App Name: ${input.appName || input.packageName}`,
     `- Package ID: ${input.packageName || 'Not yet published'}`,
     `- Developer / Publisher: ${input.developerName || 'App Publisher'}`,
@@ -738,6 +805,8 @@ async function generateAppPolicyWithGemini(
     `- Features: ${input.featuresList.length > 0 ? input.featuresList.join('; ') : 'None listed'}`,
     input.dataSafetySnippet ? `- Google Play Data Safety Section: ${input.dataSafetySnippet}` : '',
     `- Full Description:\n${input.fullDescription || 'None provided'}`,
+    ...userDisclosureLines,
+    ...refBlock,
     ``,
     `ALLOWED IDs:`,
     `- dataCategories: ${Array.from(ALLOWED_DATA_CATEGORY_IDS).join(', ')}`,
@@ -745,81 +814,98 @@ async function generateAppPolicyWithGemini(
     `- permissions: ${Array.from(ALLOWED_PERMISSION_IDS).join(', ')}`,
     `- thirdPartySdks: ${Array.from(ALLOWED_SDK_IDS).join(', ')}`,
     ``,
-    `Produce 7 to 8 comprehensive, app-specific sections tailored to what this exact app actually does (e.g. Information Collected by [App Name], How We Use Data, Permissions & Device Features, Advertising & Third-Party Services, Data Security & Encryption, Data Retention & Deletion Rights, Children's Privacy, Updates to This Policy).`,
+    `Produce 7 to 8 comprehensive, app-specific sections tailored exclusively to "${input.appName || input.packageName}" (e.g. Information Collected by [App Name], How We Use Data, Permissions & Device Features, Advertising & Third-Party Services, Data Security & Encryption, Data Retention & Deletion Rights, Children's Privacy, Updates to This Policy).`,
   ]
     .filter(Boolean)
     .join('\n');
 
-  const interaction = await ai.interactions.create({
-    model: 'gemini-helium',
-    store: false,
-    generation_config: { thinking_level: 'low' },
-    system_instruction:
-      'You are a Google Play privacy compliance specialist. You carefully analyze Android app descriptions, features, ad/IAP flags, and Data Safety text to infer accurate, conservative privacy disclosures and draft clear, plain-language, app-specific Privacy Policy pages. Never invent fake email addresses, fake mailing addresses, or fake company registrations. Always return valid JSON strictly matching the schema.',
-    input: analysisPrompt,
-    response_format: {
-      type: 'text',
-      mime_type: 'application/json',
-      schema: {
-        type: 'object',
-        properties: {
-          collectsNoData: { type: 'boolean' },
-          dataCategories: { type: 'array', items: { type: 'string' } },
-          dataUsagePurposes: { type: 'array', items: { type: 'string' } },
-          permissions: { type: 'array', items: { type: 'string' } },
-          thirdPartySdks: { type: 'array', items: { type: 'string' } },
-          dataEncryptedInTransit: { type: 'boolean' },
-          userCanRequestDeletion: { type: 'boolean' },
-          dataRetentionPeriod: { type: 'string' },
-          dataDeletionInfo: { type: 'string' },
-          childrenPrivacyNote: { type: 'string' },
-          targetAudience: { type: 'string' },
-          customPolicyAddendum: { type: 'string' },
-          policyTitle: { type: 'string' },
-          policySubtitle: { type: 'string' },
-          policyIntro: { type: 'string' },
-          jurisdiction: { type: 'string' },
-          deletionHeading: { type: 'string' },
-          deletionSummary: { type: 'string' },
-          policySections: {
-            type: 'array',
-            items: {
-              type: 'object',
-              properties: {
-                id: { type: 'string' },
-                heading: { type: 'string' },
-                body: { type: 'string' },
+  const createCall = async () =>
+    ai.interactions.create({
+      model: 'gemini-3.5-flash-lite',
+      store: false,
+      generation_config: { thinking_level: 'minimal' },
+      system_instruction:
+        'You are a Google Play privacy compliance specialist. You carefully analyze Android app descriptions, features, ad/IAP flags, and Data Safety text to infer accurate, conservative privacy disclosures and draft clear, plain-language, app-specific Privacy Policy pages. Never invent fake email addresses, fake mailing addresses, or fake company registrations. Always return valid JSON strictly matching the schema.',
+      input: analysisPrompt,
+      response_format: {
+        type: 'text',
+        mime_type: 'application/json',
+        schema: {
+          type: 'object',
+          properties: {
+            collectsNoData: { type: 'boolean' },
+            dataCategories: { type: 'array', items: { type: 'string' } },
+            dataUsagePurposes: { type: 'array', items: { type: 'string' } },
+            permissions: { type: 'array', items: { type: 'string' } },
+            thirdPartySdks: { type: 'array', items: { type: 'string' } },
+            dataEncryptedInTransit: { type: 'boolean' },
+            userCanRequestDeletion: { type: 'boolean' },
+            dataRetentionPeriod: { type: 'string' },
+            dataDeletionInfo: { type: 'string' },
+            childrenPrivacyNote: { type: 'string' },
+            targetAudience: { type: 'string' },
+            customPolicyAddendum: { type: 'string' },
+            policyTitle: { type: 'string' },
+            policySubtitle: { type: 'string' },
+            policyIntro: { type: 'string' },
+            jurisdiction: { type: 'string' },
+            deletionHeading: { type: 'string' },
+            deletionSummary: { type: 'string' },
+            policySections: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  id: { type: 'string' },
+                  heading: { type: 'string' },
+                  body: { type: 'string' },
+                },
+                required: ['id', 'heading', 'body'],
               },
-              required: ['id', 'heading', 'body'],
             },
           },
+          required: [
+            'collectsNoData',
+            'dataCategories',
+            'dataUsagePurposes',
+            'permissions',
+            'thirdPartySdks',
+            'dataEncryptedInTransit',
+            'userCanRequestDeletion',
+            'dataRetentionPeriod',
+            'dataDeletionInfo',
+            'childrenPrivacyNote',
+            'targetAudience',
+            'customPolicyAddendum',
+            'policyTitle',
+            'policySubtitle',
+            'policyIntro',
+            'jurisdiction',
+            'deletionHeading',
+            'deletionSummary',
+            'policySections',
+          ],
         },
-        required: [
-          'collectsNoData',
-          'dataCategories',
-          'dataUsagePurposes',
-          'permissions',
-          'thirdPartySdks',
-          'dataEncryptedInTransit',
-          'userCanRequestDeletion',
-          'dataRetentionPeriod',
-          'dataDeletionInfo',
-          'childrenPrivacyNote',
-          'targetAudience',
-          'customPolicyAddendum',
-          'policyTitle',
-          'policySubtitle',
-          'policyIntro',
-          'jurisdiction',
-          'deletionHeading',
-          'deletionSummary',
-          'policySections',
-        ],
       },
-    },
-  });
+    });
 
-  const rawText = interaction.output_text?.trim() || '';
+  let interaction;
+  try {
+    interaction = await createCall();
+  } catch (firstErr) {
+    // Brief retry once on transient upstream glitches (do not retry auth/quota errors)
+    const msg = firstErr instanceof Error ? firstErr.message : '';
+    if (/400|401|403|404|429|INVALID|PERMISSION|API_KEY|RESOURCE_EXHAUSTED/i.test(msg)) {
+      throw firstErr;
+    }
+    await new Promise((r) => setTimeout(r, 800));
+    interaction = await createCall();
+  }
+
+  let rawText = interaction.output_text?.trim() || '';
+  if (rawText.startsWith('```')) {
+    rawText = rawText.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+  }
   if (!rawText) {
     throw new Error('The policy generator returned an empty response. Please try again.');
   }
@@ -973,7 +1059,60 @@ function checkPublicGenRateLimit(ip: string): boolean {
   return true;
 }
 
-// Public endpoint: anyone can generate a complete policy preview from App Name + Description (controlled by Admin toggle)
+// Public helper: fetch a reference Play Store app's metadata for inspiration (strictly Play Store SSRF-safe)
+app.post('/api/public/fetch-reference', async (req, res) => {
+  const enabled = await isPublicPolicyGeneratorEnabled();
+  if (!enabled) {
+    res.status(403).json({
+      error: 'The public policy generator is currently disabled by the site administrator.',
+    });
+    return;
+  }
+
+  const forwarded = req.headers['x-forwarded-for'];
+  const rawIp =
+    (typeof forwarded === 'string' ? forwarded.split(',')[0].trim() : '') ||
+    req.socket.remoteAddress ||
+    'unknown';
+  if (!checkPublicGenRateLimit(rawIp)) {
+    res.status(429).json({
+      error: 'Too many requests from this network. Please wait a few minutes and try again.',
+    });
+    return;
+  }
+
+  const body = (req.body || {}) as { url?: unknown };
+  const rawUrl = typeof body.url === 'string' ? body.url.trim() : '';
+  const pkg = extractPackageName(rawUrl);
+  if (!pkg) {
+    res.status(400).json({
+      error: 'Please enter a valid Google Play Store app URL or package ID (e.g. com.example.app).',
+    });
+    return;
+  }
+
+  try {
+    const meta = await fetchPlayStoreMetadata(pkg);
+    res.json({
+      name: meta.name,
+      packageName: meta.packageName,
+      category: meta.category,
+      shortDescription: meta.shortDescription,
+      features: meta.features.slice(0, 10),
+      hasAds: meta.hasAds,
+      hasInAppPurchases: meta.hasInAppPurchases,
+      canonicalUrl: meta.playStoreUrl,
+    });
+  } catch (err) {
+    if (err instanceof PlayStoreFetchError) {
+      res.status(err.status).json({ error: err.message });
+      return;
+    }
+    res.status(502).json({ error: 'Could not read that Google Play Store link right now.' });
+  }
+});
+
+// Public endpoint: anyone can generate a complete policy demo from own app details + optional reference Play Store app link (controlled by Admin toggle)
 app.post('/api/public/generate-policy', async (req, res) => {
   const enabled = await isPublicPolicyGeneratorEnabled();
   if (!enabled) {
@@ -1009,6 +1148,19 @@ app.post('/api/public/generate-policy', async (req, res) => {
     packageName?: unknown;
     developerName?: unknown;
     category?: unknown;
+    referenceUrl?: unknown;
+    collectsNoData?: unknown;
+    dataCategories?: unknown;
+    dataUsagePurposes?: unknown;
+    permissions?: unknown;
+    thirdPartySdks?: unknown;
+    dataEncryptedInTransit?: unknown;
+    userCanRequestDeletion?: unknown;
+    dataRetentionPeriod?: unknown;
+    dataDeletionInfo?: unknown;
+    targetAudience?: unknown;
+    childrenPrivacyNote?: unknown;
+    customPolicyAddendum?: unknown;
     hasAds?: unknown;
     hasInAppPurchases?: unknown;
     language?: unknown;
@@ -1019,16 +1171,42 @@ app.post('/api/public/generate-policy', async (req, res) => {
     typeof body.description === 'string' ? body.description : '',
     4500,
   );
+  const rawRefUrl = typeof body.referenceUrl === 'string' ? body.referenceUrl.trim() : '';
+  const refPkg = rawRefUrl ? extractPackageName(rawRefUrl) : null;
 
   if (!appName) {
-    res.status(400).json({ error: 'Please enter the app name.' });
+    res.status(400).json({ error: 'Please enter your app name.' });
     return;
   }
-  if (description.length < 15) {
+  if (rawRefUrl && !refPkg) {
     res.status(400).json({
-      error: 'Please enter a short description of your app features (at least 15 characters).',
+      error: 'Reference link must be a valid Google Play Store URL or package ID (or leave it empty).',
     });
     return;
+  }
+  if (description.length < 10 && !refPkg) {
+    res.status(400).json({
+      error: 'Please enter a short description of your app or provide a reference Play Store link.',
+    });
+    return;
+  }
+
+  let referenceMeta: PlayStoreMetadata | null = null;
+  if (refPkg) {
+    try {
+      referenceMeta = await fetchPlayStoreMetadata(refPkg);
+    } catch (err) {
+      if (description.length < 10) {
+        if (err instanceof PlayStoreFetchError) {
+          res.status(err.status).json({ error: err.message });
+          return;
+        }
+        res.status(502).json({
+          error: 'Could not read the reference Play Store app link. Add a short description or check the link.',
+        });
+        return;
+      }
+    }
   }
 
   const packageName = cleanText(
@@ -1040,10 +1218,46 @@ app.post('/api/public/generate-policy', async (req, res) => {
     120,
   );
   const category = cleanText(
-    typeof body.category === 'string' && body.category.trim() ? body.category : 'Utilities',
+    typeof body.category === 'string' && body.category.trim()
+      ? body.category
+      : referenceMeta?.category || 'Utilities',
     80,
   );
   const policyLang: 'en' | 'bn' = body.language === 'bn' ? 'bn' : 'en';
+
+  const userCollectsNoData = Boolean(body.collectsNoData);
+  const userDataCategories = userCollectsNoData
+    ? []
+    : filterAllowedIds(body.dataCategories, ALLOWED_DATA_CATEGORY_IDS, 25);
+  const userDataPurposes = filterAllowedIds(body.dataUsagePurposes, ALLOWED_DATA_PURPOSE_IDS, 15);
+  const userPermissions = filterAllowedIds(body.permissions, ALLOWED_PERMISSION_IDS, 25);
+  const userSdks = filterAllowedIds(body.thirdPartySdks, ALLOWED_SDK_IDS, 20);
+  const hasAds = Boolean(body.hasAds);
+  const hasInAppPurchases = Boolean(body.hasInAppPurchases);
+  const dataEncryptedInTransit =
+    typeof body.dataEncryptedInTransit === 'boolean' ? body.dataEncryptedInTransit : true;
+  const userCanRequestDeletion =
+    typeof body.userCanRequestDeletion === 'boolean' ? body.userCanRequestDeletion : true;
+  const dataRetentionPeriod = cleanText(
+    typeof body.dataRetentionPeriod === 'string' ? body.dataRetentionPeriod : '',
+    200,
+  );
+  const dataDeletionInfo = cleanMultiline(
+    typeof body.dataDeletionInfo === 'string' ? body.dataDeletionInfo : '',
+    1500,
+  );
+  const targetAudience = cleanText(
+    typeof body.targetAudience === 'string' ? body.targetAudience : '',
+    80,
+  );
+  const childrenPrivacyNote = cleanText(
+    typeof body.childrenPrivacyNote === 'string' ? body.childrenPrivacyNote : '',
+    800,
+  );
+  const customPolicyAddendum = cleanMultiline(
+    typeof body.customPolicyAddendum === 'string' ? body.customPolicyAddendum : '',
+    4000,
+  );
 
   try {
     const generated = await generateAppPolicyWithGemini(apiKey, {
@@ -1054,12 +1268,78 @@ app.post('/api/public/generate-policy', async (req, res) => {
       shortDescription: description.slice(0, 350),
       fullDescription: description,
       featuresList: [],
-      hasAds: Boolean(body.hasAds),
-      hasInAppPurchases: Boolean(body.hasInAppPurchases),
+      hasAds,
+      hasInAppPurchases,
       dataSafetySnippet: '',
       policyLang,
+      referenceContext: referenceMeta
+        ? {
+            name: referenceMeta.name,
+            category: referenceMeta.category,
+            shortDescription: referenceMeta.shortDescription,
+            fullDescription: referenceMeta.fullDescription,
+            features: referenceMeta.features,
+            hasAds: referenceMeta.hasAds,
+            hasInAppPurchases: referenceMeta.hasInAppPurchases,
+            dataSafetySnippet: referenceMeta.dataSafetySnippet,
+          }
+        : null,
+      userDisclosures: {
+        collectsNoData: userCollectsNoData,
+        dataCategories: userDataCategories,
+        dataUsagePurposes: userDataPurposes,
+        permissions: userPermissions,
+        thirdPartySdks: userSdks,
+        dataEncryptedInTransit,
+        userCanRequestDeletion,
+        dataRetentionPeriod,
+        dataDeletionInfo,
+        targetAudience,
+        childrenPrivacyNote,
+        customPolicyAddendum,
+      },
     });
-    res.json(generated);
+
+    // Guarantee user's explicitly checked disclosures are preserved even if the model missed one
+    const mergeUnique = (a: string[], b: string[], max: number) =>
+      Array.from(new Set([...a, ...b])).slice(0, max);
+
+    const finalCollectsNoData = userCollectsNoData
+      ? true
+      : userDataCategories.length > 0
+        ? false
+        : generated.analysis.collectsNoData;
+
+    const mergedAnalysis = {
+      ...generated.analysis,
+      collectsNoData: finalCollectsNoData,
+      dataCategories: finalCollectsNoData
+        ? []
+        : mergeUnique(userDataCategories, generated.analysis.dataCategories, 25),
+      dataUsagePurposes: mergeUnique(userDataPurposes, generated.analysis.dataUsagePurposes, 15),
+      permissions: mergeUnique(userPermissions, generated.analysis.permissions, 25),
+      thirdPartySdks: mergeUnique(userSdks, generated.analysis.thirdPartySdks, 20),
+      dataEncryptedInTransit,
+      userCanRequestDeletion,
+      dataRetentionPeriod: dataRetentionPeriod || generated.analysis.dataRetentionPeriod,
+      dataDeletionInfo: dataDeletionInfo || generated.analysis.dataDeletionInfo,
+      targetAudience: targetAudience || generated.analysis.targetAudience,
+      childrenPrivacyNote: childrenPrivacyNote || generated.analysis.childrenPrivacyNote,
+      customPolicyAddendum: customPolicyAddendum || generated.analysis.customPolicyAddendum,
+    };
+
+    res.json({
+      analysis: mergedAnalysis,
+      policy: generated.policy,
+      referenceInfo: referenceMeta
+        ? {
+            name: referenceMeta.name,
+            packageName: referenceMeta.packageName,
+            category: referenceMeta.category,
+            canonicalUrl: referenceMeta.playStoreUrl,
+          }
+        : null,
+    });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Policy generation failed.';
     res.status(502).json({

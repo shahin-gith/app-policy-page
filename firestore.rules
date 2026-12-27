@@ -228,6 +228,63 @@ service cloud.firestore {
       data.updatedAt is timestamp;
     }
 
+    function isValidSharedPolicy(data) {
+      return data.keys().hasAll([
+        'id', 'appName', 'packageName', 'developerName', 'category', 'referenceUrl',
+        'shortDescription', 'collectsNoData', 'dataCategories', 'dataUsagePurposes',
+        'permissions', 'thirdPartySdks', 'dataEncryptedInTransit', 'userCanRequestDeletion',
+        'dataRetentionPeriod', 'dataDeletionInfo', 'childrenPrivacyNote', 'targetAudience',
+        'hasAds', 'hasInAppPurchases', 'customPolicyAddendum', 'title', 'subtitle',
+        'intro', 'lastUpdated', 'jurisdiction', 'deletionHeading', 'deletionSummary',
+        'sections', 'isPublic', 'createdByAdmin', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'appName', 'packageName', 'developerName', 'category', 'referenceUrl',
+        'shortDescription', 'collectsNoData', 'dataCategories', 'dataUsagePurposes',
+        'permissions', 'thirdPartySdks', 'dataEncryptedInTransit', 'userCanRequestDeletion',
+        'dataRetentionPeriod', 'dataDeletionInfo', 'childrenPrivacyNote', 'targetAudience',
+        'hasAds', 'hasInAppPurchases', 'customPolicyAddendum', 'title', 'subtitle',
+        'intro', 'lastUpdated', 'jurisdiction', 'deletionHeading', 'deletionSummary',
+        'sections', 'isPublic', 'createdByAdmin', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.id) &&
+      isNonEmptyStringBounded(data.appName, 120) &&
+      isStringBounded(data.packageName, 150) &&
+      (data.packageName == '' || data.packageName.matches('^[a-zA-Z0-9._\\-]+$')) &&
+      isStringBounded(data.developerName, 120) &&
+      isStringBounded(data.category, 80) &&
+      isStringBounded(data.referenceUrl, 500) &&
+      (data.referenceUrl == '' || data.referenceUrl.matches('^https://play\\.google\\.com/.*')) &&
+      isStringBounded(data.shortDescription, 400) &&
+      data.collectsNoData is bool &&
+      isBoundedStringList(data.dataCategories, 25) &&
+      isBoundedStringList(data.dataUsagePurposes, 15) &&
+      isBoundedStringList(data.permissions, 25) &&
+      isBoundedStringList(data.thirdPartySdks, 20) &&
+      data.dataEncryptedInTransit is bool &&
+      data.userCanRequestDeletion is bool &&
+      isStringBounded(data.dataRetentionPeriod, 200) &&
+      isStringBounded(data.dataDeletionInfo, 1500) &&
+      isStringBounded(data.childrenPrivacyNote, 800) &&
+      isStringBounded(data.targetAudience, 80) &&
+      data.hasAds is bool &&
+      data.hasInAppPurchases is bool &&
+      isStringBounded(data.customPolicyAddendum, 4000) &&
+      isNonEmptyStringBounded(data.title, 200) &&
+      isStringBounded(data.subtitle, 600) &&
+      isStringBounded(data.intro, 4000) &&
+      isStringBounded(data.lastUpdated, 40) &&
+      isStringBounded(data.jurisdiction, 160) &&
+      isStringBounded(data.deletionHeading, 200) &&
+      isStringBounded(data.deletionSummary, 2000) &&
+      data.sections is list && data.sections.size() <= 20 &&
+      (data.sections.size() == 0 || data.sections[0] is map) &&
+      data.isPublic is bool &&
+      data.createdByAdmin is bool &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
     // ---- Collections ----
     match /admins/{uid} {
       allow get: if isValidId(uid) && isSignedIn() && (request.auth.uid == uid || isAdmin());
@@ -370,6 +427,34 @@ service cloud.firestore {
           'updatedAt'
         ]);
       allow delete: if isValidId(appId) && isAdmin();
+    }
+
+    match /shared_policies/{shareId} {
+      allow get: if isValidId(shareId) && (existing().isPublic == true || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(shareId) &&
+        isValidSharedPolicy(incoming()) &&
+        incoming().id == shareId &&
+        incoming().isPublic == true &&
+        (incoming().createdByAdmin == false || isAdmin()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(shareId) &&
+        isValidSharedPolicy(incoming()) &&
+        isAdmin() &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'appName', 'packageName', 'developerName', 'category', 'referenceUrl',
+          'shortDescription', 'collectsNoData', 'dataCategories', 'dataUsagePurposes',
+          'permissions', 'thirdPartySdks', 'dataEncryptedInTransit', 'userCanRequestDeletion',
+          'dataRetentionPeriod', 'dataDeletionInfo', 'childrenPrivacyNote', 'targetAudience',
+          'hasAds', 'hasInAppPurchases', 'customPolicyAddendum', 'title', 'subtitle',
+          'intro', 'lastUpdated', 'jurisdiction', 'deletionHeading', 'deletionSummary',
+          'sections', 'isPublic', 'updatedAt'
+        ]);
+      allow delete: if isValidId(shareId) && isAdmin();
     }
   }
 }

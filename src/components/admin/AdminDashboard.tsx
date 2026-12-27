@@ -13,6 +13,7 @@ import {
   Plus,
   Search,
   Settings2,
+  Share2,
   ShieldAlert,
   Smartphone,
   Trash2,
@@ -23,8 +24,10 @@ import {
   deleteAppPolicy,
   deleteAppRecord,
   deleteContactMessage,
+  deleteSharedPolicy,
   ensureAdminMarker,
   fetchAllAppsForAdmin,
+  fetchAllSharedPoliciesForAdmin,
   fetchContactMessages,
   seedSampleApps,
   syncAppPolicyPublished,
@@ -37,6 +40,7 @@ import {
   ContactStatus,
   Language,
   PageRoute,
+  SharedPolicyRecord,
   SitePageData,
   SitePageId,
 } from '../../types';
@@ -45,7 +49,7 @@ import { AppFormModal, AppFormTab } from './AppFormModal';
 import { MediaManager } from './MediaManager';
 import { PageCustomizer } from './PageCustomizer';
 
-type AdminTab = 'overview' | 'apps' | 'media' | 'pages' | 'inbox';
+type AdminTab = 'overview' | 'apps' | 'shared' | 'media' | 'pages' | 'inbox';
 
 interface AdminDashboardProps {
   user: User | null;
@@ -73,6 +77,7 @@ export function AdminDashboard({
 
   const [tab, setTab] = useState<AdminTab>('overview');
   const [apps, setApps] = useState<AppRecord[]>([]);
+  const [sharedPolicies, setSharedPolicies] = useState<SharedPolicyRecord[]>([]);
   const [messages, setMessages] = useState<ContactMessage[]>([]);
   const [loadingData, setLoadingData] = useState(false);
   const [authError, setAuthError] = useState('');
@@ -92,12 +97,14 @@ export function AdminDashboard({
     setActionError('');
     try {
       await ensureAdminMarker();
-      const [allApps, inboxRows] = await Promise.all([
+      const [allApps, inboxRows, sharedRows] = await Promise.all([
         fetchAllAppsForAdmin(),
         fetchContactMessages(),
+        fetchAllSharedPoliciesForAdmin().catch(() => [] as SharedPolicyRecord[]),
       ]);
       setApps(allApps);
       setMessages(inboxRows);
+      setSharedPolicies(sharedRows);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Failed to load admin data.');
     } finally {
@@ -204,6 +211,30 @@ export function AdminDashboard({
       onPublishedAppsChanged();
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Could not delete app.');
+    }
+  };
+
+  const handleDeleteSharedPolicy = async (shareId: string) => {
+    try {
+      await deleteSharedPolicy(shareId);
+      setSharedPolicies((prev) => prev.filter((p) => p.id !== shareId));
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Could not delete shared policy.');
+    }
+  };
+
+  const copySharePolicyLink = async (shareId: string) => {
+    const u = new URL(window.location.href);
+    u.searchParams.set('page', 'policy');
+    u.searchParams.set('share', shareId);
+    u.searchParams.delete('app');
+    u.searchParams.delete('item');
+    try {
+      await navigator.clipboard.writeText(u.toString());
+      setCopiedId(`share:${shareId}`);
+      setTimeout(() => setCopiedId(''), 2000);
+    } catch {
+      // ignore
     }
   };
 
@@ -330,6 +361,7 @@ export function AdminDashboard({
           [
             { id: 'overview', label: lang === 'bn' ? 'ওভারভিউ' : 'Overview', icon: LayoutGrid },
             { id: 'apps', label: `${lang === 'bn' ? 'অ্যাপসমূহ' : 'Apps'} (${apps.length})`, icon: Smartphone },
+            { id: 'shared', label: `${lang === 'bn' ? 'শেয়ার লিংক' : 'Shared Links'} (${sharedPolicies.length})`, icon: Share2 },
             { id: 'media', label: lang === 'bn' ? 'মিডিয়া ও ফাইল' : 'Media & Files', icon: FolderOpen },
             { id: 'pages', label: lang === 'bn' ? 'পেইজ কাস্টমাইজ' : 'Customize Pages', icon: Settings2 },
             {
@@ -692,6 +724,103 @@ export function AdminDashboard({
                 </p>
               </div>
             ))
+          )}
+        </div>
+      )}
+
+      {/* Shared Policy Links Tab */}
+      {tab === 'shared' && (
+        <div className="space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-semibold text-neutral-950">
+                {lang === 'bn' ? 'শেয়ারযোগ্য পলিসি পেইজসমূহ' : 'Shared Policy Pages'}
+              </h2>
+              <p className="text-xs text-neutral-500 mt-0.5">
+                {lang === 'bn'
+                  ? 'পাবলিক জেনারেটর বা এডমিন থেকে তৈরি করা সব শেয়ারযোগ্য পলিসি লিংক এখানে দেখা ও মুছে ফেলা যাবে।'
+                  : 'All shareable privacy policy links created from the public builder or admin panel.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate('policy')}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white border border-neutral-300 text-neutral-800 text-xs font-medium rounded-md hover:bg-neutral-50 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+              {lang === 'bn' ? 'পলিসি বিল্ডার খুলুন' : 'Open Policy Builder'}
+            </button>
+          </div>
+
+          {sharedPolicies.length === 0 ? (
+            <div className="bg-white border border-neutral-200 rounded-xl p-10 text-center text-sm text-neutral-500">
+              {loadingData
+                ? 'Loading shared policy links...'
+                : lang === 'bn'
+                  ? 'এখনো কোনো শেয়ারযোগ্য পলিসি পেইজ তৈরি করা হয়নি।'
+                  : 'No shareable policy pages have been created yet.'}
+            </div>
+          ) : (
+            <div className="bg-white border border-neutral-200 rounded-xl divide-y divide-neutral-200">
+              {sharedPolicies.map((item) => {
+                const shareHref = (() => {
+                  const u = new URL(window.location.href);
+                  u.searchParams.set('page', 'policy');
+                  u.searchParams.set('share', item.id);
+                  u.searchParams.delete('app');
+                  u.searchParams.delete('item');
+                  return u.toString();
+                })();
+                return (
+                  <div
+                    key={item.id}
+                    className="p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-neutral-950 truncate">
+                        {item.appName}
+                      </p>
+                      <p className="text-xs font-mono text-neutral-500 truncate mt-0.5">
+                        {item.packageName || 'no-package-id'} · {item.category} ·{' '}
+                        {item.createdByAdmin ? 'Admin' : 'Public'} · {item.lastUpdated}
+                      </p>
+                      <p className="text-xs text-neutral-600 truncate mt-1">{item.title}</p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => copySharePolicyLink(item.id)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-neutral-50 border border-neutral-200 text-neutral-700 text-xs font-medium rounded-md hover:bg-neutral-100 cursor-pointer whitespace-nowrap"
+                      >
+                        {copiedId === `share:${item.id}` ? (
+                          <Check className="w-3.5 h-3.5 text-teal-700" />
+                        ) : (
+                          <Copy className="w-3.5 h-3.5" />
+                        )}
+                        {copiedId === `share:${item.id}` ? t.copied : t.copyLink}
+                      </button>
+                      <a
+                        href={shareHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border border-neutral-300 text-neutral-800 text-xs font-medium rounded-md hover:bg-neutral-50 whitespace-nowrap"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        {lang === 'bn' ? 'খুলুন' : 'Open'}
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteSharedPolicy(item.id)}
+                        className="p-1.5 text-neutral-400 hover:text-red-600 rounded hover:bg-red-50 cursor-pointer"
+                        aria-label="Delete shared policy"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           )}
         </div>
       )}

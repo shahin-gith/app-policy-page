@@ -94,6 +94,42 @@ export interface AppPolicyData {
   updatedAt?: unknown;
 }
 
+export interface SharedPolicyRecord {
+  id: string;
+  appName: string;
+  packageName: string;
+  developerName: string;
+  category: string;
+  referenceUrl: string;
+  shortDescription: string;
+  collectsNoData: boolean;
+  dataCategories: string[];
+  dataUsagePurposes: string[];
+  permissions: string[];
+  thirdPartySdks: string[];
+  dataEncryptedInTransit: boolean;
+  userCanRequestDeletion: boolean;
+  dataRetentionPeriod: string;
+  dataDeletionInfo: string;
+  childrenPrivacyNote: string;
+  targetAudience: string;
+  hasAds: boolean;
+  hasInAppPurchases: boolean;
+  customPolicyAddendum: string;
+  title: string;
+  subtitle: string;
+  intro: string;
+  lastUpdated: string;
+  jurisdiction: string;
+  deletionHeading: string;
+  deletionSummary: string;
+  sections: PageSection[];
+  isPublic: boolean;
+  createdByAdmin: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
 export interface ContactMessage {
   id: string;
   senderName: string;

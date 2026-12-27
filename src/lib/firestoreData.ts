@@ -25,6 +25,7 @@ import {
   MediaType,
   MediaVisibility,
   PageSection,
+  SharedPolicyRecord,
   SitePageData,
   SitePageId,
 } from '../types';
@@ -942,16 +943,83 @@ export async function analyzeAppAndGeneratePolicy(params: {
   return data as AnalyzeAppPolicyResponse;
 }
 
-export async function generatePublicAppPolicy(params: {
+export interface ReferenceAppPreview {
+  name: string;
+  packageName: string;
+  category: string;
+  shortDescription: string;
+  features: string[];
+  hasAds: boolean;
+  hasInAppPurchases: boolean;
+  canonicalUrl: string;
+}
+
+export async function fetchReferenceAppPreview(url: string): Promise<ReferenceAppPreview> {
+  const resp = await fetch('/api/public/fetch-reference', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url }),
+  });
+  const contentType = resp.headers.get('content-type') || '';
+  if (!contentType.includes('application/json')) {
+    throw new Error(`Could not fetch reference app (HTTP ${resp.status}).`);
+  }
+  const data = (await resp.json().catch(() => ({}))) as Partial<ReferenceAppPreview> & {
+    error?: string;
+  };
+  if (!resp.ok || !data.name) {
+    throw new Error(data.error || 'Could not read that Play Store reference link.');
+  }
+  return {
+    name: data.name,
+    packageName: data.packageName || '',
+    category: data.category || 'Utilities',
+    shortDescription: data.shortDescription || '',
+    features: Array.isArray(data.features) ? data.features : [],
+    hasAds: Boolean(data.hasAds),
+    hasInAppPurchases: Boolean(data.hasInAppPurchases),
+    canonicalUrl: data.canonicalUrl || '',
+  };
+}
+
+export interface PublicGeneratePolicyParams {
   appName: string;
   description: string;
   packageName?: string;
   developerName?: string;
   category?: string;
+  referenceUrl?: string;
+  collectsNoData?: boolean;
+  dataCategories?: string[];
+  dataUsagePurposes?: string[];
+  permissions?: string[];
+  thirdPartySdks?: string[];
+  dataEncryptedInTransit?: boolean;
+  userCanRequestDeletion?: boolean;
+  dataRetentionPeriod?: string;
+  dataDeletionInfo?: string;
+  targetAudience?: string;
+  childrenPrivacyNote?: string;
+  customPolicyAddendum?: string;
   hasAds?: boolean;
   hasInAppPurchases?: boolean;
   language: 'en' | 'bn';
-}): Promise<Pick<AnalyzeAppPolicyResponse, 'analysis' | 'policy'>> {
+}
+
+export interface PublicGeneratePolicyResult {
+  analysis: AnalyzeAppPolicyResponse['analysis'];
+  policy: AnalyzeAppPolicyResponse['policy'];
+  referenceInfo: {
+    name: string;
+    packageName: string;
+    category: string;
+    canonicalUrl: string;
+  } | null;
+}
+
+export async function generatePublicAppPolicy(
+  params: PublicGeneratePolicyParams,
+): Promise<PublicGeneratePolicyResult> {
   const resp = await fetch('/api/public/generate-policy', {
     method: 'POST',
     headers: {
@@ -960,16 +1028,164 @@ export async function generatePublicAppPolicy(params: {
     body: JSON.stringify(params),
   });
 
-  const data = (await resp.json().catch(() => ({}))) as Partial<AnalyzeAppPolicyResponse> & {
+  const contentType = resp.headers.get('content-type') || '';
+  if (!contentType.includes('application/json')) {
+    throw new Error(
+      resp.ok
+        ? 'Unexpected server response. Please try again.'
+        : `Server request failed (HTTP ${resp.status}). Please try again in a moment.`,
+    );
+  }
+
+  const data = (await resp.json().catch(() => ({}))) as Partial<PublicGeneratePolicyResult> & {
     error?: string;
   };
 
   if (!resp.ok || !data.analysis || !data.policy) {
-    throw new Error(data.error || 'Could not generate policy right now.');
+    throw new Error(data.error || `Could not generate policy right now (HTTP ${resp.status}).`);
   }
 
   return {
     analysis: data.analysis,
     policy: data.policy,
+    referenceInfo: data.referenceInfo || null,
   };
+}
+
+// ---- Public & Admin Shareable Policy Pages ----
+
+function normalizePlayStoreRefUrl(raw: unknown): string {
+  const s = clampStr(raw, 500);
+  if (!s) return '';
+  try {
+    const parsed = new URL(s);
+    if (
+      parsed.protocol === 'https:' &&
+      parsed.hostname.toLowerCase() === 'play.google.com'
+    ) {
+      return parsed.toString().slice(0, 500);
+    }
+    return '';
+  } catch {
+    return '';
+  }
+}
+
+export async function createSharedPolicy(
+  input: Omit<SharedPolicyRecord, 'id' | 'isPublic' | 'createdByAdmin' | 'createdAt' | 'updatedAt'>,
+  createdByAdmin: boolean,
+): Promise<SharedPolicyRecord> {
+  const base = slugifyId(input.packageName || input.appName, 'policy');
+  const suffix = Math.random().toString(36).slice(2, 7);
+  const id = `${base.slice(0, 50)}-${suffix}`;
+
+  const sanitizedSections = input.sections
+    .slice(0, 20)
+    .map((s, idx) => ({
+      id: slugifyId(s.id || s.heading || `sec-${idx + 1}`, 'sec'),
+      heading: clampStr(s.heading, 200),
+      body: clampStr(s.body, 3000),
+      visible: Boolean(s.visible),
+    }))
+    .filter((s) => s.heading || s.body);
+
+  const cleanPackage = clampStr(input.packageName, 150).replace(/[^a-zA-Z0-9._\-]/g, '');
+
+  const fields = {
+    id,
+    appName: clampStr(input.appName, 120) || 'App',
+    packageName: cleanPackage,
+    developerName: clampStr(input.developerName, 120),
+    category: clampStr(input.category, 80) || 'Utilities',
+    referenceUrl: normalizePlayStoreRefUrl(input.referenceUrl),
+    shortDescription: clampStr(input.shortDescription, 400),
+    collectsNoData: Boolean(input.collectsNoData),
+    dataCategories: input.collectsNoData ? [] : clampStringList(input.dataCategories, 25, 80),
+    dataUsagePurposes: clampStringList(input.dataUsagePurposes, 15, 80),
+    permissions: clampStringList(input.permissions, 25, 120),
+    thirdPartySdks: clampStringList(input.thirdPartySdks, 20, 80),
+    dataEncryptedInTransit: Boolean(input.dataEncryptedInTransit),
+    userCanRequestDeletion: Boolean(input.userCanRequestDeletion),
+    dataRetentionPeriod: clampStr(input.dataRetentionPeriod, 200),
+    dataDeletionInfo: clampStr(input.dataDeletionInfo, 1500),
+    childrenPrivacyNote: clampStr(input.childrenPrivacyNote, 800),
+    targetAudience: clampStr(input.targetAudience, 80) || '13+ General Audience',
+    hasAds: Boolean(input.hasAds),
+    hasInAppPurchases: Boolean(input.hasInAppPurchases),
+    customPolicyAddendum: clampStr(input.customPolicyAddendum, 4000),
+    title: clampStr(input.title, 200) || `Privacy Policy for ${input.appName || 'App'}`,
+    subtitle: clampStr(input.subtitle, 600),
+    intro: clampStr(input.intro, 4000),
+    lastUpdated: clampStr(input.lastUpdated, 40) || TODAY_ISO,
+    jurisdiction: clampStr(input.jurisdiction, 160),
+    deletionHeading: clampStr(input.deletionHeading, 200),
+    deletionSummary: clampStr(input.deletionSummary, 2000),
+    sections: sanitizedSections,
+    isPublic: true,
+    createdByAdmin: Boolean(createdByAdmin && auth.currentUser),
+  };
+
+  try {
+    await setDoc(doc(db, 'shared_policies', id), {
+      ...fields,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return {
+      ...fields,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `shared_policies/${id}`);
+  }
+}
+
+export async function fetchSharedPolicyById(shareId: string): Promise<SharedPolicyRecord | null> {
+  const cleanId = shareId.trim();
+  if (!cleanId || !/^[a-zA-Z0-9_\-]+$/.test(cleanId) || cleanId.length > 128) {
+    return null;
+  }
+  try {
+    const snap = await getDoc(doc(db, 'shared_policies', cleanId));
+    if (!snap.exists()) return null;
+    return snap.data() as SharedPolicyRecord;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchAllSharedPoliciesForAdmin(): Promise<SharedPolicyRecord[]> {
+  try {
+    const q = query(collection(db, 'shared_policies'), limit(100));
+    const snap = await getDocs(q);
+    const list: SharedPolicyRecord[] = [];
+    snap.forEach((docSnap) => {
+      list.push(docSnap.data() as SharedPolicyRecord);
+    });
+    const toMs = (val: unknown): number => {
+      if (!val) return 0;
+      if (typeof val === 'string') return Date.parse(val) || 0;
+      if (
+        typeof val === 'object' &&
+        val !== null &&
+        'toMillis' in val &&
+        typeof (val as { toMillis: unknown }).toMillis === 'function'
+      ) {
+        return (val as { toMillis: () => number }).toMillis();
+      }
+      return 0;
+    };
+    return list.sort((a, b) => toMs(b.createdAt) - toMs(a.createdAt));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'shared_policies');
+  }
+}
+
+export async function deleteSharedPolicy(shareId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'shared_policies', shareId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `shared_policies/${shareId}`);
+  }
 }
