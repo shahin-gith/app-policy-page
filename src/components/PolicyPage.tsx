@@ -11,6 +11,7 @@ import {
   Link2,
   Loader2,
   Pencil,
+  PenLine,
   Plus,
   Printer,
   Save,
@@ -31,6 +32,7 @@ import {
   saveAppPolicy,
   saveAppRecord,
   slugifyId,
+  splitTextIntoPolicyContent,
 } from '../lib/firestoreData';
 import { generateStandalonePolicyHtml } from '../lib/policyExport';
 import {
@@ -67,7 +69,10 @@ interface GeneratedDraft {
   app: AppRecord;
   policy: AppPolicyData;
   referenceUrl: string;
+  customSlug?: string;
 }
+
+type BuilderMode = 'none' | 'manual' | 'auto';
 
 const CATEGORY_OPTIONS = APP_CATEGORIES.filter((c) => c !== 'All');
 
@@ -219,12 +224,33 @@ export function PolicyPage({
   const [loadingShare, setLoadingShare] = useState(Boolean(shareSlug));
   const [shareNotFound, setShareNotFound] = useState(false);
 
-  // Public generator state (controlled by Admin via privacy.meta.enablePublicGenerator)
+  // Public generator & direct custom policy builder state
   const publicGenEnabled = privacy.meta.enablePublicGenerator !== 'false';
-  const [genOpen, setGenOpen] = useState(false);
+  const canCreatePolicies = publicGenEnabled || isAdminSignedIn;
+  const [builderMode, setBuilderMode] = useState<BuilderMode>('none');
   const [showTopicInputs, setShowTopicInputs] = useState(true);
 
-  // Own app identity
+  // Direct Write-Your-Own Policy state (100% Firestore, zero /api/* dependency)
+  const [manualAppName, setManualAppName] = useState('');
+  const [manualSlug, setManualSlug] = useState('');
+  const [manualPackageName, setManualPackageName] = useState('');
+  const [manualDeveloperName, setManualDeveloperName] = useState('');
+  const [manualCategory, setManualCategory] = useState('Utilities');
+  const [manualTitle, setManualTitle] = useState('');
+  const [manualSubtitle, setManualSubtitle] = useState('');
+  const [manualLastUpdated, setManualLastUpdated] = useState(TODAY_ISO);
+  const [manualPasteMode, setManualPasteMode] = useState(true);
+  const [manualFullText, setManualFullText] = useState('');
+  const [manualIntro, setManualIntro] = useState('');
+  const [manualSections, setManualSections] = useState<PageSection[]>([]);
+  const [manualDeletionHeading, setManualDeletionHeading] = useState(
+    'Data Retention & Deletion Requests',
+  );
+  const [manualDeletionSummary, setManualDeletionSummary] = useState('');
+  const [manualCreating, setManualCreating] = useState(false);
+  const [manualError, setManualError] = useState('');
+
+  // Own app identity (Auto Generator)
   const [genAppName, setGenAppName] = useState('');
   const [genPackageName, setGenPackageName] = useState('');
   const [genDeveloperName, setGenDeveloperName] = useState('');
@@ -274,12 +300,12 @@ export function PolicyPage({
   }, [lang, genAppName, genDescription, genRefUrl]);
 
   useEffect(() => {
-    if (!publicGenEnabled) {
-      setGenOpen(false);
+    if (!canCreatePolicies) {
+      setBuilderMode('none');
       setDraft(null);
       setEditingDraft(false);
     }
-  }, [publicGenEnabled]);
+  }, [canCreatePolicies]);
 
   // Load shared policy by ?share=<id>
   useEffect(() => {
@@ -340,7 +366,7 @@ export function PolicyPage({
     };
   }, [selectedOfficialApp]);
 
-  const isPreviewMode = Boolean(draft && publicGenEnabled);
+  const isPreviewMode = Boolean(draft && canCreatePolicies);
   const isSharedView = !isPreviewMode && Boolean(sharedRecord);
   const sharedVirtual = useMemo(
     () => (sharedRecord ? sharedRecordToVirtual(sharedRecord) : null),
@@ -361,11 +387,21 @@ export function PolicyPage({
         ? appPolicy
         : null;
 
+  const hasAppDisclosures = Boolean(
+    selectedApp &&
+      (selectedApp.collectsNoData ||
+        selectedApp.dataCategories.length > 0 ||
+        selectedApp.dataUsagePurposes.length > 0 ||
+        selectedApp.dataRetentionPeriod ||
+        selectedApp.dataDeletionInfo ||
+        selectedApp.customPolicyAddendum),
+  );
+
   const coveredApps = selectedApp ? [selectedApp] : apps;
   const showAppsSection = isPreviewMode || isSharedView ? false : privacy.meta.autoIncludeApps !== 'false';
-  const showMatrix = activePolicy
-    ? activePolicy.showDataMatrix
-    : privacy.meta.showDataMatrix !== 'false';
+  const showMatrix =
+    (isPreviewMode || isSharedView ? hasAppDisclosures : true) &&
+    (activePolicy ? activePolicy.showDataMatrix : privacy.meta.showDataMatrix !== 'false');
   const showPermissions = activePolicy
     ? activePolicy.showPermissionsTable
     : privacy.meta.showPermissionsTable !== 'false';
@@ -373,9 +409,14 @@ export function PolicyPage({
     ? activePolicy.showSdkDirectory
     : privacy.meta.showSdkDirectory !== 'false';
   const showExportBar = privacy.meta.showExportBar !== 'false';
-  const showDeletionBox = activePolicy
+  const rawShowDeletionBox = activePolicy
     ? activePolicy.showDeletionBox
     : privacy.meta.showDeletionBox !== 'false';
+  const showDeletionBox =
+    rawShowDeletionBox &&
+    (isPreviewMode || isSharedView
+      ? Boolean((activePolicy?.deletionSummary || '').trim())
+      : true);
   const visibleSections = (activePolicy ? activePolicy.sections : privacy.sections).filter(
     (s) => s.visible,
   );
@@ -651,7 +692,7 @@ export function PolicyPage({
         referenceUrl: result.referenceInfo?.canonicalUrl || '',
       });
       setEditingDraft(false);
-      setGenOpen(false);
+      setBuilderMode('none');
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
       setGenError(
@@ -703,6 +744,7 @@ export function PolicyPage({
           sections: draft.policy.sections,
         },
         isAdminSignedIn,
+        draft.customSlug,
       );
       const url = buildShareUrl(saved.id);
       setCreatedShareId(saved.id);
@@ -776,6 +818,209 @@ export function PolicyPage({
         },
       };
     });
+  };
+
+  const manualSlugPreview = manualSlug
+    ? slugifyId(manualSlug, 'policy')
+    : manualAppName || manualPackageName
+      ? slugifyId(manualPackageName || manualAppName, 'policy')
+      : 'your-app-name';
+
+  const addManualSection = () => {
+    if (manualSections.length >= 20) return;
+    setManualSections((prev) => [
+      ...prev,
+      {
+        id: `sec-${Date.now().toString(36)}`,
+        heading: '',
+        body: '',
+        visible: true,
+      },
+    ]);
+  };
+
+  const buildManualDraft = (): GeneratedDraft | null => {
+    const cleanName = manualAppName.trim();
+    if (!cleanName) {
+      setManualError(
+        lang === 'bn' ? 'দয়া করে আপনার অ্যাপের নাম লিখুন।' : 'Please enter your app name.',
+      );
+      return null;
+    }
+
+    let finalIntro = manualIntro.trim();
+    let finalSections = manualSections.filter((s) => s.heading.trim() || s.body.trim());
+
+    if (manualPasteMode) {
+      const cleanedText = manualFullText.trim();
+      if (!cleanedText) {
+        setManualError(
+          lang === 'bn'
+            ? 'দয়া করে পলিসির লেখা লিখুন বা পেস্ট করুন।'
+            : 'Please write or paste your privacy policy text.',
+        );
+        return null;
+      }
+      const parsed = splitTextIntoPolicyContent(cleanedText);
+      finalIntro = parsed.intro;
+      finalSections = parsed.sections;
+    } else if (!finalIntro && finalSections.length === 0) {
+      setManualError(
+        lang === 'bn'
+          ? 'ভূমিকা অথবা অন্তত একটি সেকশন লিখুন।'
+          : 'Please enter an intro paragraph or at least one section.',
+      );
+      return null;
+    }
+
+    const chosenSlug = slugifyId(
+      manualSlug.trim() || manualPackageName.trim() || cleanName,
+      'policy',
+    );
+    const devName =
+      manualDeveloperName.trim() || brand.meta.developerName || brand.title;
+    const effectiveDate = manualLastUpdated || TODAY_ISO;
+    const title = manualTitle.trim() || `Privacy Policy for ${cleanName}`;
+    const subtitle =
+      manualSubtitle.trim() ||
+      (manualPackageName.trim()
+        ? `Privacy policy for ${manualPackageName.trim()}`
+        : `Dedicated privacy policy for ${cleanName}`);
+
+    const virtualApp: AppRecord = {
+      id: chosenSlug,
+      name: cleanName,
+      packageName: manualPackageName.trim(),
+      playStoreUrl: '',
+      developerName: devName,
+      category: manualCategory,
+      shortDescription: finalIntro.slice(0, 350),
+      fullDescription: finalIntro,
+      iconUrl: '',
+      bannerUrl: '',
+      screenshots: [],
+      features: [],
+      rating: '',
+      installs: '',
+      version: '1.0',
+      status: 'published',
+      supportEmail: '',
+      effectiveDate,
+      collectsNoData: false,
+      dataCategories: [],
+      dataUsagePurposes: [],
+      permissions: [],
+      thirdPartySdks: [],
+      dataEncryptedInTransit: true,
+      userCanRequestDeletion: Boolean(manualDeletionSummary.trim()),
+      dataDeletionInfo: '',
+      dataRetentionPeriod: '',
+      childrenPrivacyNote: '',
+      targetAudience: '13+ General Audience',
+      hasAds: false,
+      hasInAppPurchases: false,
+      customPolicyAddendum: '',
+    };
+
+    const virtualPolicy: AppPolicyData = {
+      appId: chosenSlug,
+      title,
+      subtitle,
+      intro: finalIntro,
+      lastUpdated: effectiveDate,
+      jurisdiction: '',
+      showDataMatrix: false,
+      showPermissionsTable: false,
+      showSdkDirectory: false,
+      showDeletionBox: Boolean(manualDeletionSummary.trim()),
+      deletionHeading: manualDeletionHeading.trim(),
+      deletionSummary: manualDeletionSummary.trim(),
+      sections: finalSections,
+      isPublished: true,
+      isGenerated: false,
+    };
+
+    return {
+      app: virtualApp,
+      policy: virtualPolicy,
+      referenceUrl: '',
+      customSlug: chosenSlug,
+    };
+  };
+
+  const handleManualPreview = () => {
+    setManualError('');
+    setShareError('');
+    setCreatedShareUrl('');
+    setCreatedShareId('');
+    const next = buildManualDraft();
+    if (!next) return;
+    setDraft(next);
+    setEditingDraft(false);
+    setBuilderMode('none');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleManualCreateDirect = async (e: FormEvent) => {
+    e.preventDefault();
+    setManualError('');
+    setShareError('');
+    const next = buildManualDraft();
+    if (!next) return;
+
+    setManualCreating(true);
+    try {
+      const saved = await createSharedPolicy(
+        {
+          appName: next.app.name,
+          packageName: next.app.packageName,
+          developerName: next.app.developerName,
+          category: next.app.category,
+          referenceUrl: '',
+          shortDescription: next.app.shortDescription,
+          collectsNoData: next.app.collectsNoData,
+          dataCategories: next.app.dataCategories,
+          dataUsagePurposes: next.app.dataUsagePurposes,
+          permissions: next.app.permissions,
+          thirdPartySdks: next.app.thirdPartySdks,
+          dataEncryptedInTransit: next.app.dataEncryptedInTransit,
+          userCanRequestDeletion: next.app.userCanRequestDeletion,
+          dataRetentionPeriod: next.app.dataRetentionPeriod,
+          dataDeletionInfo: next.app.dataDeletionInfo,
+          childrenPrivacyNote: next.app.childrenPrivacyNote,
+          targetAudience: next.app.targetAudience,
+          hasAds: next.app.hasAds,
+          hasInAppPurchases: next.app.hasInAppPurchases,
+          customPolicyAddendum: next.app.customPolicyAddendum,
+          title: next.policy.title,
+          subtitle: next.policy.subtitle,
+          intro: next.policy.intro,
+          lastUpdated: next.policy.lastUpdated,
+          jurisdiction: next.policy.jurisdiction,
+          deletionHeading: next.policy.deletionHeading,
+          deletionSummary: next.policy.deletionSummary,
+          sections: next.policy.sections,
+        },
+        isAdminSignedIn,
+        next.customSlug,
+      );
+      setDraft({ ...next, customSlug: saved.id });
+      setCreatedShareId(saved.id);
+      setCreatedShareUrl(buildShareUrl(saved.id));
+      setEditingDraft(false);
+      setBuilderMode('none');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch (err) {
+      setManualError(
+        err instanceof Error
+          ? err.message
+          : lang === 'bn'
+            ? 'পলিসি পেইজ তৈরি করা যায়নি।'
+            : 'Could not create policy page right now.',
+      );
+    } finally {
+      setManualCreating(false);
+    }
   };
 
   const handleSaveAsOfficial = async () => {
@@ -961,13 +1206,13 @@ export function PolicyPage({
               : `Shared privacy policy page for ${sharedRecord.appName}${sharedRecord.packageName ? ` (${sharedRecord.packageName})` : ''}`}
           </p>
           <div className="flex items-center gap-3 shrink-0">
-            {publicGenEnabled && (
+            {canCreatePolicies && (
               <button
                 type="button"
                 onClick={() => {
                   if (onSelectShare) onSelectShare('');
                   onSelectApp('');
-                  setGenOpen(true);
+                  setBuilderMode('manual');
                 }}
                 className="text-xs font-medium text-teal-700 hover:underline cursor-pointer whitespace-nowrap"
               >
@@ -988,8 +1233,8 @@ export function PolicyPage({
         </div>
       )}
 
-      {/* Scope Bar: App selector + Public Generator toggle button */}
-      {!isSharedView && (apps.length > 0 || publicGenEnabled) && (
+      {/* Scope Bar: App selector + Write Policy Page & Auto Generate buttons */}
+      {!isSharedView && (apps.length > 0 || canCreatePolicies) && (
         <div className="no-print py-4 border-b border-neutral-200 flex flex-col md:flex-row md:items-center gap-3 justify-between">
           {apps.length > 0 ? (
             <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 min-w-0">
@@ -1024,30 +1269,458 @@ export function PolicyPage({
           ) : (
             <p className="text-sm text-neutral-600">
               {lang === 'bn'
-                ? 'অ্যাপের তথ্য বা রেফারেন্স লিংক দিয়ে ডেমো পলিসি দেখে শেয়ারযোগ্য লিংক তৈরি করুন।'
-                : 'Generate a policy demo from your app info or a reference Play Store link, then create a shareable link.'}
+                ? 'নিজের লেখা পলিসি পেস্ট করে আলাদা লিংক তৈরি করুন অথবা তথ্য দিয়ে অটো জেনারেট করুন।'
+                : 'Write your own policy for an instant shareable link, or auto-generate from app details.'}
             </p>
           )}
 
-          {publicGenEnabled && (
-            <button
-              type="button"
-              onClick={() => {
-                setGenOpen((prev) => !prev);
-                setGenError('');
-              }}
-              className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-teal-700 text-white text-sm font-medium rounded-md hover:bg-teal-800 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-            >
-              <FilePlus2 className="w-4 h-4" />
-              <span>{genButtonText}</span>
-              {genOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-            </button>
+          {canCreatePolicies && (
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setBuilderMode((prev) => (prev === 'manual' ? 'none' : 'manual'));
+                  setManualError('');
+                  setGenError('');
+                }}
+                className={`inline-flex items-center justify-center gap-2 px-4 py-2 text-sm font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                  builderMode === 'manual'
+                    ? 'bg-teal-800 text-white'
+                    : 'bg-teal-700 text-white hover:bg-teal-800'
+                }`}
+              >
+                <PenLine className="w-4 h-4" />
+                <span>{lang === 'bn' ? 'নিজের লেখা পলিসি বানান' : 'Write Policy Page'}</span>
+                {builderMode === 'manual' ? (
+                  <ChevronUp className="w-4 h-4" />
+                ) : (
+                  <ChevronDown className="w-4 h-4" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setBuilderMode((prev) => (prev === 'auto' ? 'none' : 'auto'));
+                  setGenError('');
+                  setManualError('');
+                }}
+                className={`inline-flex items-center justify-center gap-2 px-4 py-2 text-sm font-medium rounded-md border transition-colors cursor-pointer whitespace-nowrap ${
+                  builderMode === 'auto'
+                    ? 'bg-neutral-900 text-white border-neutral-900'
+                    : 'bg-white text-neutral-800 border-neutral-300 hover:bg-neutral-50'
+                }`}
+              >
+                <FilePlus2 className="w-4 h-4" />
+                <span>{lang === 'bn' ? 'অটো জেনারেট' : genButtonText}</span>
+                {builderMode === 'auto' ? (
+                  <ChevronUp className="w-4 h-4" />
+                ) : (
+                  <ChevronDown className="w-4 h-4" />
+                )}
+              </button>
+            </div>
           )}
         </div>
       )}
 
-      {/* Full Policy Builder Panel (Own App Details + Reference Play Store Link + All Policy Topics) */}
-      {publicGenEnabled && genOpen && !isSharedView && (
+      {/* Direct Write-Your-Own Policy Page Panel (100% Firestore — works everywhere, zero /api/* needed) */}
+      {canCreatePolicies && builderMode === 'manual' && !isSharedView && (
+        <section className="no-print mt-6 bg-white border border-neutral-200 rounded-xl p-5 sm:p-6 space-y-5">
+          <div className="flex items-start justify-between gap-4 pb-4 border-b border-neutral-100">
+            <div className="max-w-2xl">
+              <h2 className="text-lg font-bold text-neutral-950">
+                {lang === 'bn'
+                  ? 'নিজের লেখা পলিসি দিয়ে আলাদা পেইজ ও লিংক তৈরি করুন'
+                  : 'Write Your Own Privacy Policy Page'}
+              </h2>
+              <p className="text-sm text-neutral-600 mt-1 leading-relaxed">
+                {lang === 'bn'
+                  ? 'সরাসরি আপনার লেখা পলিসি পেস্ট করুন বা সেকশন হিসেবে লিখুন। কোনো সার্ভার জেনারেশন ছাড়াই প্রতিটি অ্যাপের জন্য আলাদা শেয়ারযোগ্য লিংক তৈরি হবে।'
+                  : 'Paste or write your policy text directly to create a dedicated shareable link per app. Saves instantly with no external API required.'}
+              </p>
+              <p className="text-xs font-mono text-teal-800 mt-2 break-all">
+                /?page=policy&amp;share={manualSlugPreview}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setBuilderMode('none')}
+              className="p-1.5 text-neutral-400 hover:text-neutral-700 rounded cursor-pointer"
+              aria-label="Close policy writer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <form onSubmit={handleManualCreateDirect} className="space-y-5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              <div>
+                <label
+                  htmlFor="manual-app-name"
+                  className="block text-xs font-medium text-neutral-700 mb-1.5"
+                >
+                  {lang === 'bn' ? 'অ্যাপের নাম *' : 'App Name *'}
+                </label>
+                <input
+                  id="manual-app-name"
+                  type="text"
+                  required
+                  maxLength={120}
+                  value={manualAppName}
+                  onChange={(e) => setManualAppName(e.target.value)}
+                  placeholder={lang === 'bn' ? 'যেমন: My Notes App' : 'e.g. My Notes App'}
+                  className="w-full px-3.5 py-2 text-sm border border-neutral-300 rounded-md focus:outline-none focus:border-teal-700"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="manual-slug"
+                  className="block text-xs font-medium text-neutral-700 mb-1.5"
+                >
+                  {lang === 'bn' ? 'কাস্টম লিংক নাম (ঐচ্ছিক)' : 'Custom Link Slug (Optional)'}
+                </label>
+                <input
+                  id="manual-slug"
+                  type="text"
+                  maxLength={80}
+                  value={manualSlug}
+                  onChange={(e) => setManualSlug(e.target.value)}
+                  placeholder="my-notes-app"
+                  className="w-full px-3.5 py-2 text-sm font-mono border border-neutral-300 rounded-md focus:outline-none focus:border-teal-700"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="manual-pkg"
+                  className="block text-xs font-medium text-neutral-700 mb-1.5"
+                >
+                  {lang === 'bn' ? 'প্যাকেজ আইডি (ঐচ্ছিক)' : 'Package ID (Optional)'}
+                </label>
+                <input
+                  id="manual-pkg"
+                  type="text"
+                  maxLength={150}
+                  value={manualPackageName}
+                  onChange={(e) => setManualPackageName(e.target.value)}
+                  placeholder="com.yourstudio.myapp"
+                  className="w-full px-3.5 py-2 text-sm font-mono border border-neutral-300 rounded-md focus:outline-none focus:border-teal-700"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="manual-dev"
+                  className="block text-xs font-medium text-neutral-700 mb-1.5"
+                >
+                  {lang === 'bn' ? 'ডেভেলপার / স্টুডিওর নাম' : 'Developer Name'}
+                </label>
+                <input
+                  id="manual-dev"
+                  type="text"
+                  maxLength={120}
+                  value={manualDeveloperName}
+                  onChange={(e) => setManualDeveloperName(e.target.value)}
+                  placeholder={brand.meta.developerName || brand.title}
+                  className="w-full px-3.5 py-2 text-sm border border-neutral-300 rounded-md focus:outline-none focus:border-teal-700"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="manual-cat"
+                  className="block text-xs font-medium text-neutral-700 mb-1.5"
+                >
+                  {lang === 'bn' ? 'ক্যাটাগরি' : 'Category'}
+                </label>
+                <select
+                  id="manual-cat"
+                  value={manualCategory}
+                  onChange={(e) => setManualCategory(e.target.value)}
+                  className="w-full px-3.5 py-2 text-sm bg-white border border-neutral-300 rounded-md focus:outline-none focus:border-teal-700 cursor-pointer"
+                >
+                  {CATEGORY_OPTIONS.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label
+                  htmlFor="manual-date"
+                  className="block text-xs font-medium text-neutral-700 mb-1.5"
+                >
+                  {lang === 'bn' ? 'সর্বশেষ আপডেটের তারিখ' : 'Last Updated Date'}
+                </label>
+                <input
+                  id="manual-date"
+                  type="date"
+                  value={manualLastUpdated}
+                  onChange={(e) => setManualLastUpdated(e.target.value)}
+                  className="w-full px-3.5 py-2 text-sm border border-neutral-300 rounded-md focus:outline-none focus:border-teal-700"
+                />
+              </div>
+              <div className="sm:col-span-2 lg:col-span-3 grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label
+                    htmlFor="manual-title"
+                    className="block text-xs font-medium text-neutral-700 mb-1.5"
+                  >
+                    {lang === 'bn' ? 'পেইজ শিরোনাম (ঐচ্ছিক)' : 'Policy Title (Optional)'}
+                  </label>
+                  <input
+                    id="manual-title"
+                    type="text"
+                    maxLength={200}
+                    value={manualTitle}
+                    onChange={(e) => setManualTitle(e.target.value)}
+                    placeholder={
+                      manualAppName
+                        ? `Privacy Policy for ${manualAppName}`
+                        : 'Privacy Policy for Your App'
+                    }
+                    className="w-full px-3.5 py-2 text-sm border border-neutral-300 rounded-md focus:outline-none focus:border-teal-700"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="manual-subtitle"
+                    className="block text-xs font-medium text-neutral-700 mb-1.5"
+                  >
+                    {lang === 'bn' ? 'সাবটাইটেল (ঐচ্ছিক)' : 'Subtitle (Optional)'}
+                  </label>
+                  <input
+                    id="manual-subtitle"
+                    type="text"
+                    maxLength={600}
+                    value={manualSubtitle}
+                    onChange={(e) => setManualSubtitle(e.target.value)}
+                    placeholder={
+                      lang === 'bn'
+                        ? 'যেমন: অ্যাপের ডাটা ও গোপনীয়তা নীতিমালা'
+                        : 'Brief summary shown under the title'
+                    }
+                    className="w-full px-3.5 py-2 text-sm border border-neutral-300 rounded-md focus:outline-none focus:border-teal-700"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="pt-3 border-t border-neutral-100 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-neutral-600 uppercase tracking-wider">
+                  {lang === 'bn' ? 'পলিসির লেখা *' : 'Policy Content *'}
+                </span>
+                <div className="inline-flex border border-neutral-200 rounded-md overflow-hidden text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setManualPasteMode(true)}
+                    className={`px-3 py-1.5 font-medium cursor-pointer ${
+                      manualPasteMode
+                        ? 'bg-neutral-900 text-white'
+                        : 'bg-white text-neutral-600 hover:bg-neutral-50'
+                    }`}
+                  >
+                    {lang === 'bn' ? 'সম্পূর্ণ লেখা পেস্ট করুন' : 'Paste Full Text'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (
+                        manualPasteMode &&
+                        manualFullText.trim() &&
+                        !manualIntro &&
+                        manualSections.length === 0
+                      ) {
+                        const parsed = splitTextIntoPolicyContent(manualFullText);
+                        setManualIntro(parsed.intro);
+                        setManualSections(parsed.sections);
+                      }
+                      setManualPasteMode(false);
+                    }}
+                    className={`px-3 py-1.5 font-medium cursor-pointer ${
+                      !manualPasteMode
+                        ? 'bg-neutral-900 text-white'
+                        : 'bg-white text-neutral-600 hover:bg-neutral-50'
+                    }`}
+                  >
+                    {lang === 'bn' ? 'সেকশন হিসেবে লিখুন' : 'Add Sections'}
+                  </button>
+                </div>
+              </div>
+
+              {manualPasteMode ? (
+                <textarea
+                  rows={10}
+                  value={manualFullText}
+                  onChange={(e) => setManualFullText(e.target.value)}
+                  placeholder={
+                    lang === 'bn'
+                      ? 'এখানে আপনার সম্পূর্ণ প্রাইভেসি পলিসি লিখুন বা পেস্ট করুন।\n\nপ্রতিটি শিরোনাম ও অনুচ্ছেদের মাঝে খালি লাইন রাখলে সুন্দর সেকশন আকারে দেখাবে।'
+                      : 'Write or paste your full Privacy Policy here.\n\nUse blank lines between headings and paragraphs to format them cleanly into sections.'
+                  }
+                  className="w-full px-3.5 py-2.5 text-sm border border-neutral-300 rounded-md focus:outline-none focus:border-teal-700 resize-y leading-relaxed"
+                />
+              ) : (
+                <div className="space-y-4">
+                  <div>
+                    <label className="block text-xs font-medium text-neutral-700 mb-1">
+                      {lang === 'bn' ? 'ভূমিকা (Intro)' : 'Intro Paragraph'}
+                    </label>
+                    <textarea
+                      rows={3}
+                      maxLength={4000}
+                      value={manualIntro}
+                      onChange={(e) => setManualIntro(e.target.value)}
+                      className="w-full px-3 py-2 text-sm border border-neutral-300 rounded-md focus:outline-none focus:border-teal-700 resize-y"
+                    />
+                  </div>
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-medium text-neutral-700">
+                        {lang === 'bn' ? 'সেকশনসমূহ' : 'Sections'} ({manualSections.length}/20)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={addManualSection}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 bg-neutral-900 text-white text-xs font-medium rounded hover:bg-neutral-800 cursor-pointer"
+                      >
+                        <Plus className="w-3 h-3" />
+                        {lang === 'bn' ? 'সেকশন যোগ' : 'Add Section'}
+                      </button>
+                    </div>
+                    {manualSections.map((sec, idx) => (
+                      <div
+                        key={sec.id}
+                        className="border border-neutral-200 bg-neutral-50 rounded-md p-3 space-y-2"
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-mono text-neutral-500">#{idx + 1}</span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setManualSections((p) => p.filter((_, i) => i !== idx))
+                            }
+                            className="p-1 text-neutral-400 hover:text-red-600 cursor-pointer"
+                            aria-label="Remove section"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                        <input
+                          type="text"
+                          maxLength={200}
+                          value={sec.heading}
+                          onChange={(e) =>
+                            setManualSections((p) =>
+                              p.map((item, i) =>
+                                i === idx ? { ...item, heading: e.target.value } : item,
+                              ),
+                            )
+                          }
+                          placeholder={lang === 'bn' ? 'সেকশনের শিরোনাম' : 'Heading'}
+                          className="w-full px-3 py-1.5 text-sm font-medium bg-white border border-neutral-300 rounded-md focus:outline-none focus:border-teal-700"
+                        />
+                        <textarea
+                          rows={3}
+                          maxLength={3000}
+                          value={sec.body}
+                          onChange={(e) =>
+                            setManualSections((p) =>
+                              p.map((item, i) =>
+                                i === idx ? { ...item, body: e.target.value } : item,
+                              ),
+                            )
+                          }
+                          placeholder={lang === 'bn' ? 'বিস্তারিত লেখা...' : 'Section body...'}
+                          className="w-full px-3 py-1.5 text-sm bg-white border border-neutral-300 rounded-md focus:outline-none focus:border-teal-700 resize-y"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-neutral-100">
+              <div>
+                <label className="block text-xs font-medium text-neutral-700 mb-1">
+                  {lang === 'bn'
+                    ? 'ডাটা ডিলিট বক্সের শিরোনাম (ঐচ্ছিক)'
+                    : 'Deletion Box Heading (Optional)'}
+                </label>
+                <input
+                  type="text"
+                  maxLength={200}
+                  value={manualDeletionHeading}
+                  onChange={(e) => setManualDeletionHeading(e.target.value)}
+                  className="w-full px-3 py-2 text-sm border border-neutral-300 rounded-md focus:outline-none focus:border-teal-700"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-neutral-700 mb-1">
+                  {lang === 'bn'
+                    ? 'ডাটা ডিলিট বিবরণ (ঐচ্ছিক)'
+                    : 'Deletion Box Summary (Optional)'}
+                </label>
+                <input
+                  type="text"
+                  maxLength={2000}
+                  value={manualDeletionSummary}
+                  onChange={(e) => setManualDeletionSummary(e.target.value)}
+                  placeholder={
+                    lang === 'bn'
+                      ? 'যেমন: ফিডব্যাক পেইজ থেকে ডাটা মুছে ফেলার অনুরোধ করা যাবে।'
+                      : 'Users can request deletion via the Feedback page.'
+                  }
+                  className="w-full px-3 py-2 text-sm border border-neutral-300 rounded-md focus:outline-none focus:border-teal-700"
+                />
+              </div>
+            </div>
+
+            {manualError && (
+              <p className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-md px-4 py-2.5">
+                {manualError}
+              </p>
+            )}
+
+            <div className="pt-2 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <p className="text-xs text-neutral-500">
+                {lang === 'bn'
+                  ? 'আগে ডেমো দেখতে পারেন অথবা সরাসরি ক্লিক করে আলাদা লিংক তৈরি করতে পারেন।'
+                  : 'Preview your formatted policy first, or create the shareable link immediately.'}
+              </p>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleManualPreview}
+                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 bg-white border border-neutral-300 text-neutral-800 text-sm font-medium rounded-md hover:bg-neutral-50 cursor-pointer whitespace-nowrap"
+                >
+                  {lang === 'bn' ? 'ডেমো দেখুন' : 'Preview Demo'}
+                </button>
+                <button
+                  type="submit"
+                  disabled={manualCreating}
+                  className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-teal-700 text-white text-sm font-medium rounded-md hover:bg-teal-800 disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  {manualCreating ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      {lang === 'bn' ? 'তৈরি হচ্ছে...' : 'Creating...'}
+                    </>
+                  ) : (
+                    <>
+                      <Share2 className="w-4 h-4" />
+                      {lang === 'bn' ? 'পেইজ তৈরি ও লিংক নিন' : 'Create Page & Get Link'}
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          </form>
+        </section>
+      )}
+
+      {/* Auto Policy Builder Panel (Own App Details + Reference Play Store Link + All Policy Topics) */}
+      {canCreatePolicies && builderMode === 'auto' && !isSharedView && (
         <section className="no-print mt-6 bg-white border border-neutral-200 rounded-xl p-5 sm:p-6 space-y-6">
           <div className="flex items-start justify-between gap-4 pb-4 border-b border-neutral-100">
             <div className="max-w-2xl">
@@ -1058,7 +1731,7 @@ export function PolicyPage({
             </div>
             <button
               type="button"
-              onClick={() => setGenOpen(false)}
+              onClick={() => setBuilderMode('none')}
               className="p-1.5 text-neutral-400 hover:text-neutral-700 rounded cursor-pointer"
               aria-label="Close generator"
             >
@@ -1550,29 +2223,64 @@ export function PolicyPage({
             </div>
 
             {genError && (
-              <p className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-md px-4 py-2.5">
-                {genError}
-              </p>
+              <div className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-md px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <span>{genError}</span>
+                {genError.includes('404') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!manualAppName && genAppName) setManualAppName(genAppName);
+                      if (!manualPackageName && genPackageName)
+                        setManualPackageName(genPackageName);
+                      if (!manualDeveloperName && genDeveloperName)
+                        setManualDeveloperName(genDeveloperName);
+                      setBuilderMode('manual');
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-teal-700 text-white text-xs font-medium rounded hover:bg-teal-800 cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <PenLine className="w-3.5 h-3.5" />
+                    {lang === 'bn' ? 'নিজের লেখা পলিসি বানান' : 'Write Policy Page'}
+                  </button>
+                )}
+              </div>
             )}
           </form>
         </section>
       )}
 
-      {/* Helpful empty-apps callout when generator is enabled & closed */}
-      {publicGenEnabled && !genOpen && !isPreviewMode && !isSharedView && apps.length === 0 && (
+      {/* Helpful empty-apps callout when no apps are published & builder is closed */}
+      {canCreatePolicies && builderMode === 'none' && !isPreviewMode && !isSharedView && apps.length === 0 && (
         <div className="no-print mt-6 bg-white border border-neutral-200 rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
-            <p className="text-sm font-semibold text-neutral-950">{genHeadingText}</p>
-            <p className="text-xs text-neutral-600 mt-0.5">{genSubtitleText}</p>
+            <p className="text-sm font-semibold text-neutral-950">
+              {lang === 'bn'
+                ? 'প্রতিটি অ্যাপের জন্য আলাদা পলিসি পেইজ ও লিংক বানান'
+                : 'Create a Separate Policy Page for Any App'}
+            </p>
+            <p className="text-xs text-neutral-600 mt-0.5">
+              {lang === 'bn'
+                ? 'নিজের লেখা পলিসি সরাসরি পেস্ট করে লিংক নিন, অথবা অ্যাপের তথ্য দিয়ে অটো জেনারেট করুন।'
+                : 'Write or paste your own policy text for an instant link, or use Auto Generate.'}
+            </p>
           </div>
-          <button
-            type="button"
-            onClick={() => setGenOpen(true)}
-            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 bg-teal-700 text-white text-xs font-medium rounded-md hover:bg-teal-800 cursor-pointer whitespace-nowrap shrink-0"
-          >
-            <FilePlus2 className="w-3.5 h-3.5" />
-            {genButtonText}
-          </button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setBuilderMode('manual')}
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 bg-teal-700 text-white text-xs font-medium rounded-md hover:bg-teal-800 cursor-pointer whitespace-nowrap"
+            >
+              <PenLine className="w-3.5 h-3.5" />
+              {lang === 'bn' ? 'নিজের লেখা পলিসি' : 'Write Policy Page'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setBuilderMode('auto')}
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 bg-white border border-neutral-300 text-neutral-800 text-xs font-medium rounded-md hover:bg-neutral-50 cursor-pointer whitespace-nowrap"
+            >
+              <FilePlus2 className="w-3.5 h-3.5" />
+              {lang === 'bn' ? 'অটো জেনারেট' : genButtonText}
+            </button>
+          </div>
         </div>
       )}
 

@@ -962,7 +962,11 @@ export async function fetchReferenceAppPreview(url: string): Promise<ReferenceAp
   });
   const contentType = resp.headers.get('content-type') || '';
   if (!contentType.includes('application/json')) {
-    throw new Error(`Could not fetch reference app (HTTP ${resp.status}).`);
+    throw new Error(
+      resp.status === 404
+        ? 'Reference link analyzer is not available on this hosted URL. Use "Write Policy Page" to create your policy link directly.'
+        : `Could not fetch reference app (HTTP ${resp.status}).`,
+    );
   }
   const data = (await resp.json().catch(() => ({}))) as Partial<ReferenceAppPreview> & {
     error?: string;
@@ -1031,9 +1035,11 @@ export async function generatePublicAppPolicy(
   const contentType = resp.headers.get('content-type') || '';
   if (!contentType.includes('application/json')) {
     throw new Error(
-      resp.ok
-        ? 'Unexpected server response. Please try again.'
-        : `Server request failed (HTTP ${resp.status}). Please try again in a moment.`,
+      resp.status === 404
+        ? 'Auto generator server route is not available on this host (HTTP 404). Please use “Write Policy Page” to paste your policy and get a shareable link instantly.'
+        : resp.ok
+          ? 'Unexpected server response. Please try again.'
+          : `Server request failed (HTTP ${resp.status}). Please try again or use “Write Policy Page”.`,
     );
   }
 
@@ -1071,14 +1077,96 @@ function normalizePlayStoreRefUrl(raw: unknown): string {
   }
 }
 
-export async function createSharedPolicy(
-  input: Omit<SharedPolicyRecord, 'id' | 'isPublic' | 'createdByAdmin' | 'createdAt' | 'updatedAt'>,
-  createdByAdmin: boolean,
-): Promise<SharedPolicyRecord> {
-  const base = slugifyId(input.packageName || input.appName, 'policy');
-  const suffix = Math.random().toString(36).slice(2, 7);
-  const id = `${base.slice(0, 50)}-${suffix}`;
+export function splitTextIntoPolicyContent(rawText: string): {
+  intro: string;
+  sections: PageSection[];
+} {
+  const normalized = rawText.replace(/\r\n/g, '\n').trim();
+  if (!normalized) return { intro: '', sections: [] };
 
+  // Split by blank lines into logical blocks
+  const rawBlocks = normalized
+    .split(/\n{2,}/)
+    .map((b) => b.trim())
+    .filter(Boolean);
+
+  const sections: PageSection[] = [];
+  let intro = '';
+
+  const chunkString = (str: string, maxLen: number): string[] => {
+    const chunks: string[] = [];
+    let rest = str;
+    while (rest.length > maxLen) {
+      let cut = rest.lastIndexOf('\n', maxLen);
+      if (cut < maxLen * 0.5) cut = rest.lastIndexOf(' ', maxLen);
+      if (cut < maxLen * 0.5) cut = maxLen;
+      chunks.push(rest.slice(0, cut).trim());
+      rest = rest.slice(cut).trim();
+    }
+    if (rest) chunks.push(rest);
+    return chunks;
+  };
+
+  const blocks = rawBlocks.flatMap((b) => chunkString(b, 2600));
+
+  for (let i = 0; i < blocks.length; i += 1) {
+    const block = blocks[i];
+    const lines = block.split('\n').map((l) => l.trim()).filter(Boolean);
+
+    // First block with no heading-like prefix becomes intro
+    if (i === 0 && !intro) {
+      if (lines.length === 1 && lines[0].length <= 120 && blocks.length > 1) {
+        // Treat as first section heading + next block as body
+        const nextBlock = blocks[i + 1] || '';
+        sections.push({
+          id: slugifyId(lines[0], `section-${sections.length + 1}`),
+          heading: lines[0].slice(0, 200),
+          body: nextBlock.slice(0, 3000),
+          visible: true,
+        });
+        i += 1;
+        continue;
+      }
+      intro = block.slice(0, 3800);
+      continue;
+    }
+
+    if (sections.length >= 20) break;
+
+    if (lines.length >= 2 && lines[0].length <= 95 && !/[.!?।]$/.test(lines[0])) {
+      sections.push({
+        id: slugifyId(lines[0], `section-${sections.length + 1}`),
+        heading: lines[0].slice(0, 200),
+        body: lines.slice(1).join('\n').slice(0, 3000),
+        visible: true,
+      });
+    } else if (lines.length === 1 && lines[0].length <= 95 && blocks[i + 1] && !/[.!?।]$/.test(lines[0])) {
+      sections.push({
+        id: slugifyId(lines[0], `section-${sections.length + 1}`),
+        heading: lines[0].slice(0, 200),
+        body: blocks[i + 1].slice(0, 3000),
+        visible: true,
+      });
+      i += 1;
+    } else if (sections.length > 0 && sections[sections.length - 1].body.length + block.length + 2 <= 2900) {
+      sections[sections.length - 1].body = `${sections[sections.length - 1].body}\n\n${block}`;
+    } else {
+      sections.push({
+        id: `section-${sections.length + 1}`,
+        heading: `Section ${sections.length + 1}`,
+        body: block.slice(0, 3000),
+        visible: true,
+      });
+    }
+  }
+
+  return { intro, sections: sections.slice(0, 20) };
+}
+
+function sanitizeSharedPolicyFields(
+  id: string,
+  input: Omit<SharedPolicyRecord, 'id' | 'isPublic' | 'createdByAdmin' | 'createdAt' | 'updatedAt'>,
+) {
   const sanitizedSections = input.sections
     .slice(0, 20)
     .map((s, idx) => ({
@@ -1091,7 +1179,7 @@ export async function createSharedPolicy(
 
   const cleanPackage = clampStr(input.packageName, 150).replace(/[^a-zA-Z0-9._\-]/g, '');
 
-  const fields = {
+  return {
     id,
     appName: clampStr(input.appName, 120) || 'App',
     packageName: cleanPackage,
@@ -1122,6 +1210,35 @@ export async function createSharedPolicy(
     deletionSummary: clampStr(input.deletionSummary, 2000),
     sections: sanitizedSections,
     isPublic: true,
+  };
+}
+
+export async function createSharedPolicy(
+  input: Omit<SharedPolicyRecord, 'id' | 'isPublic' | 'createdByAdmin' | 'createdAt' | 'updatedAt'>,
+  createdByAdmin: boolean,
+  customSlug?: string,
+): Promise<SharedPolicyRecord> {
+  const cleanCustom = customSlug ? slugifyId(customSlug, 'policy').slice(0, 80) : '';
+  let id = cleanCustom;
+
+  if (cleanCustom) {
+    // Check if slug is already taken so we never fail on overwrite
+    try {
+      const existingSnap = await getDoc(doc(db, 'shared_policies', cleanCustom));
+      if (existingSnap.exists()) {
+        id = `${cleanCustom.slice(0, 50)}-${Math.random().toString(36).slice(2, 7)}`;
+      }
+    } catch {
+      id = `${cleanCustom.slice(0, 50)}-${Math.random().toString(36).slice(2, 7)}`;
+    }
+  } else {
+    const base = slugifyId(input.packageName || input.appName, 'policy');
+    const suffix = Math.random().toString(36).slice(2, 7);
+    id = `${base.slice(0, 50)}-${suffix}`;
+  }
+
+  const fields = {
+    ...sanitizeSharedPolicyFields(id, input),
     createdByAdmin: Boolean(createdByAdmin && auth.currentUser),
   };
 
@@ -1138,6 +1255,32 @@ export async function createSharedPolicy(
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `shared_policies/${id}`);
+  }
+}
+
+export async function updateSharedPolicy(
+  shareId: string,
+  input: Omit<SharedPolicyRecord, 'id' | 'isPublic' | 'createdByAdmin' | 'createdAt' | 'updatedAt'>,
+): Promise<SharedPolicyRecord> {
+  if (!auth.currentUser) {
+    throw new Error('You must be signed in as admin to edit a shared policy page.');
+  }
+  const cleanId = slugifyId(shareId, 'policy');
+  const fields = sanitizeSharedPolicyFields(cleanId, input);
+  const { id: _ignored, ...updateData } = fields;
+
+  try {
+    await updateDoc(doc(db, 'shared_policies', cleanId), {
+      ...updateData,
+      updatedAt: serverTimestamp(),
+    });
+    return {
+      ...fields,
+      createdByAdmin: true,
+      updatedAt: new Date().toISOString(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `shared_policies/${cleanId}`);
   }
 }
 

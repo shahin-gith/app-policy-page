@@ -46,6 +46,7 @@ import {
 } from '../../types';
 import { AppIcon } from '../AppIcon';
 import { AppFormModal, AppFormTab } from './AppFormModal';
+import { CustomPolicyModal } from './CustomPolicyModal';
 import { MediaManager } from './MediaManager';
 import { PageCustomizer } from './PageCustomizer';
 
@@ -86,6 +87,8 @@ export function AdminDashboard({
   const [editingApp, setEditingApp] = useState<AppRecord | null>(null);
   const [modalInitialTab, setModalInitialTab] = useState<AppFormTab>('basic');
   const [showAppModal, setShowAppModal] = useState(false);
+  const [showCustomPolicyModal, setShowCustomPolicyModal] = useState(false);
+  const [editingShared, setEditingShared] = useState<SharedPolicyRecord | null>(null);
   const [copiedId, setCopiedId] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState('');
   const [inboxFilter, setInboxFilter] = useState<'all' | 'new' | 'feedback' | 'deletion' | 'resolved'>('all');
@@ -742,14 +745,27 @@ export function AdminDashboard({
                   : 'All shareable privacy policy links created from the public builder or admin panel.'}
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => onNavigate('policy')}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white border border-neutral-300 text-neutral-800 text-xs font-medium rounded-md hover:bg-neutral-50 cursor-pointer whitespace-nowrap shrink-0"
-            >
-              <ExternalLink className="w-3.5 h-3.5" />
-              {lang === 'bn' ? 'পলিসি বিল্ডার খুলুন' : 'Open Policy Builder'}
-            </button>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingShared(null);
+                  setShowCustomPolicyModal(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-teal-700 text-white text-xs font-medium rounded-md hover:bg-teal-800 cursor-pointer whitespace-nowrap"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                {lang === 'bn' ? 'নতুন পলিসি পেইজ' : 'New Policy Page'}
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('policy')}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white border border-neutral-300 text-neutral-800 text-xs font-medium rounded-md hover:bg-neutral-50 cursor-pointer whitespace-nowrap"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                {lang === 'bn' ? 'পলিসি বিল্ডার খুলুন' : 'Open Policy Builder'}
+              </button>
+            </div>
           </div>
 
           {sharedPolicies.length === 0 ? (
@@ -798,6 +814,17 @@ export function AdminDashboard({
                           <Copy className="w-3.5 h-3.5" />
                         )}
                         {copiedId === `share:${item.id}` ? t.copied : t.copyLink}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingShared(item);
+                          setShowCustomPolicyModal(true);
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border border-neutral-300 text-neutral-800 text-xs font-medium rounded-md hover:bg-neutral-50 cursor-pointer whitespace-nowrap"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                        {lang === 'bn' ? 'এডিট' : 'Edit'}
                       </button>
                       <a
                         href={shareHref}
@@ -849,6 +876,29 @@ export function AdminDashboard({
             setShowAppModal(false);
             setEditingApp(null);
             onPublishedAppsChanged();
+          }}
+        />
+      )}
+
+      {/* Custom Written Policy Modal */}
+      {showCustomPolicyModal && (
+        <CustomPolicyModal
+          initialRecord={editingShared}
+          defaultDeveloper={sitePages.brand.meta.developerName || sitePages.brand.title}
+          lang={lang}
+          onClose={() => {
+            setShowCustomPolicyModal(false);
+            setEditingShared(null);
+          }}
+          onSaved={(saved) => {
+            setSharedPolicies((prev) => {
+              const exists = prev.some((p) => p.id === saved.id);
+              return exists
+                ? prev.map((p) => (p.id === saved.id ? saved : p))
+                : [saved, ...prev];
+            });
+            setShowCustomPolicyModal(false);
+            setEditingShared(null);
           }}
         />
       )}
