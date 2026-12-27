@@ -14,6 +14,7 @@ import {
 import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import { DEFAULT_SITE_PAGES, SAMPLE_APPS_SEED, TODAY_ISO } from '../defaults';
 import {
+  AppPolicyData,
   AppRecord,
   AppStatus,
   ContactMessage,
@@ -686,4 +687,289 @@ export async function deleteMediaItem(item: MediaItem): Promise<void> {
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `media_items/${item.id}`);
   }
+}
+
+// ---- Per-App Custom Privacy Policy Pages ----
+
+export function createDefaultAppPolicy(
+  app: {
+    id: string;
+    name: string;
+    packageName: string;
+    effectiveDate?: string;
+    status?: AppStatus;
+    developerName?: string;
+  },
+  fallbackPrivacy?: SitePageData,
+): AppPolicyData {
+  const sections: PageSection[] = fallbackPrivacy?.sections
+    ? fallbackPrivacy.sections.map((s) => ({ ...s }))
+    : [
+        {
+          id: 'information-collection',
+          heading: 'Information We Collect',
+          body: `${app.name || 'This app'} processes only the data categories disclosed above to deliver its core features and maintain stability.`,
+          visible: true,
+        },
+        {
+          id: 'security',
+          heading: 'Security & Encryption',
+          body: 'Data transmitted by the app uses standard HTTPS/TLS encryption whenever network services are involved.',
+          visible: true,
+        },
+        {
+          id: 'changes',
+          heading: 'Changes to This Policy',
+          body: `We may update this privacy policy for ${app.name || 'this app'} periodically. Any updates will appear on this page with a revised effective date.`,
+          visible: true,
+        },
+      ];
+
+  return {
+    appId: app.id,
+    title: `Privacy Policy for ${app.name || 'App'}`,
+    subtitle: app.packageName
+      ? `Dedicated privacy policy and data safety disclosure for ${app.packageName}`
+      : 'Dedicated privacy policy and data safety disclosure.',
+    intro:
+      fallbackPrivacy?.intro ||
+      `This Privacy Policy explains how ${app.developerName || 'the publisher'} handles information when you use ${app.name || 'this application'}.`,
+    lastUpdated: app.effectiveDate || TODAY_ISO,
+    jurisdiction: fallbackPrivacy?.meta.jurisdiction || 'Global · Google Play User Data Policy',
+    showDataMatrix: fallbackPrivacy ? fallbackPrivacy.meta.showDataMatrix !== 'false' : true,
+    showPermissionsTable: fallbackPrivacy ? fallbackPrivacy.meta.showPermissionsTable !== 'false' : true,
+    showSdkDirectory: fallbackPrivacy ? fallbackPrivacy.meta.showSdkDirectory !== 'false' : true,
+    showDeletionBox: fallbackPrivacy ? fallbackPrivacy.meta.showDeletionBox !== 'false' : true,
+    deletionHeading: fallbackPrivacy?.meta.deletionHeading || 'Data Retention & Deletion Requests',
+    deletionSummary:
+      fallbackPrivacy?.meta.deletionSummary ||
+      'You may request deletion of any data associated with your use of this app through our Feedback & Data Request form.',
+    sections,
+    isPublished: app.status ? app.status === 'published' : true,
+    isGenerated: false,
+  };
+}
+
+export async function fetchAppPolicy(appId: string): Promise<AppPolicyData | null> {
+  const cleanId = appId.trim();
+  if (!cleanId || !/^[a-zA-Z0-9_\-]+$/.test(cleanId) || cleanId.length > 128) {
+    return null;
+  }
+  try {
+    const snap = await getDoc(doc(db, 'app_policies', cleanId));
+    if (!snap.exists()) return null;
+    const data = snap.data() as Partial<AppPolicyData>;
+    return {
+      appId: cleanId,
+      title: typeof data.title === 'string' ? data.title : '',
+      subtitle: typeof data.subtitle === 'string' ? data.subtitle : '',
+      intro: typeof data.intro === 'string' ? data.intro : '',
+      lastUpdated: typeof data.lastUpdated === 'string' ? data.lastUpdated : TODAY_ISO,
+      jurisdiction: typeof data.jurisdiction === 'string' ? data.jurisdiction : '',
+      showDataMatrix: data.showDataMatrix !== false,
+      showPermissionsTable: data.showPermissionsTable !== false,
+      showSdkDirectory: data.showSdkDirectory !== false,
+      showDeletionBox: data.showDeletionBox !== false,
+      deletionHeading: typeof data.deletionHeading === 'string' ? data.deletionHeading : '',
+      deletionSummary: typeof data.deletionSummary === 'string' ? data.deletionSummary : '',
+      sections: Array.isArray(data.sections) ? (data.sections as PageSection[]) : [],
+      isPublished: Boolean(data.isPublished),
+      isGenerated: Boolean(data.isGenerated),
+      ownerId: data.ownerId,
+      createdAt: data.createdAt,
+      updatedAt: data.updatedAt,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function saveAppPolicy(
+  policy: Omit<AppPolicyData, 'ownerId' | 'createdAt' | 'updatedAt'>,
+): Promise<AppPolicyData> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('You must be signed in as admin to save an app policy.');
+
+  const validAppId = slugifyId(policy.appId, 'app');
+  const title = clampStr(policy.title, 200) || 'Privacy Policy';
+
+  const sanitizedSections = policy.sections
+    .slice(0, 20)
+    .map((s, idx) => ({
+      id: slugifyId(s.id || s.heading || `sec-${idx + 1}`, 'sec'),
+      heading: clampStr(s.heading, 200),
+      body: clampStr(s.body, 3000),
+      visible: Boolean(s.visible),
+    }))
+    .filter((s) => s.heading || s.body);
+
+  const cleanFields = {
+    title,
+    subtitle: clampStr(policy.subtitle, 600),
+    intro: clampStr(policy.intro, 4000),
+    lastUpdated: clampStr(policy.lastUpdated, 40) || TODAY_ISO,
+    jurisdiction: clampStr(policy.jurisdiction, 160),
+    showDataMatrix: Boolean(policy.showDataMatrix),
+    showPermissionsTable: Boolean(policy.showPermissionsTable),
+    showSdkDirectory: Boolean(policy.showSdkDirectory),
+    showDeletionBox: Boolean(policy.showDeletionBox),
+    deletionHeading: clampStr(policy.deletionHeading, 200),
+    deletionSummary: clampStr(policy.deletionSummary, 2000),
+    sections: sanitizedSections,
+    isPublished: Boolean(policy.isPublished),
+    isGenerated: Boolean(policy.isGenerated),
+  };
+
+  const docRef = doc(db, 'app_policies', validAppId);
+  try {
+    let exists = false;
+    try {
+      const snap = await getDoc(docRef);
+      exists = snap.exists();
+    } catch {
+      exists = false;
+    }
+
+    if (exists) {
+      await updateDoc(docRef, {
+        ...cleanFields,
+        updatedAt: serverTimestamp(),
+      });
+      return { ...policy, ...cleanFields, appId: validAppId };
+    }
+
+    const createPayload = {
+      appId: validAppId,
+      ...cleanFields,
+      ownerId: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    await setDoc(docRef, createPayload);
+    return {
+      ...createPayload,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `app_policies/${validAppId}`);
+  }
+}
+
+export async function syncAppPolicyPublished(appId: string, isPublished: boolean): Promise<void> {
+  const docRef = doc(db, 'app_policies', appId);
+  try {
+    let exists = false;
+    try {
+      const snap = await getDoc(docRef);
+      exists = snap.exists();
+    } catch {
+      exists = false;
+    }
+    if (!exists) return;
+    await updateDoc(docRef, {
+      isPublished,
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Non-blocking sync when toggling app status
+  }
+}
+
+export async function deleteAppPolicy(appId: string): Promise<void> {
+  const docRef = doc(db, 'app_policies', appId);
+  try {
+    await deleteDoc(docRef);
+  } catch {
+    // Ignore if no custom policy doc existed for this app
+  }
+}
+
+export interface AnalyzeAppPolicyResponse {
+  metadata: Partial<AppRecord> | null;
+  analysis: {
+    collectsNoData: boolean;
+    dataCategories: string[];
+    dataUsagePurposes: string[];
+    permissions: string[];
+    thirdPartySdks: string[];
+    dataEncryptedInTransit: boolean;
+    userCanRequestDeletion: boolean;
+    dataRetentionPeriod: string;
+    dataDeletionInfo: string;
+    childrenPrivacyNote: string;
+    targetAudience: string;
+    customPolicyAddendum: string;
+  };
+  policy: {
+    title: string;
+    subtitle: string;
+    intro: string;
+    jurisdiction: string;
+    deletionHeading: string;
+    deletionSummary: string;
+    sections: PageSection[];
+  };
+}
+
+export async function analyzeAppAndGeneratePolicy(params: {
+  url?: string;
+  language: 'en' | 'bn';
+  app?: Partial<AppRecord>;
+}): Promise<AnalyzeAppPolicyResponse> {
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error('You must be signed in as admin to generate a policy.');
+  }
+  const idToken = await user.getIdToken();
+  const resp = await fetch('/api/analyze-app-policy', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify(params),
+  });
+
+  const data = (await resp.json().catch(() => ({}))) as Partial<AnalyzeAppPolicyResponse> & {
+    error?: string;
+  };
+
+  if (!resp.ok || !data.analysis || !data.policy) {
+    throw new Error(data.error || 'Could not analyze app and generate policy.');
+  }
+
+  return data as AnalyzeAppPolicyResponse;
+}
+
+export async function generatePublicAppPolicy(params: {
+  appName: string;
+  description: string;
+  packageName?: string;
+  developerName?: string;
+  category?: string;
+  hasAds?: boolean;
+  hasInAppPurchases?: boolean;
+  language: 'en' | 'bn';
+}): Promise<Pick<AnalyzeAppPolicyResponse, 'analysis' | 'policy'>> {
+  const resp = await fetch('/api/public/generate-policy', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(params),
+  });
+
+  const data = (await resp.json().catch(() => ({}))) as Partial<AnalyzeAppPolicyResponse> & {
+    error?: string;
+  };
+
+  if (!resp.ok || !data.analysis || !data.policy) {
+    throw new Error(data.error || 'Could not generate policy right now.');
+  }
+
+  return {
+    analysis: data.analysis,
+    policy: data.policy,
+  };
 }

@@ -103,6 +103,11 @@ export const DEFAULT_SITE_PAGES: Record<SitePageId, SitePageData> = {
       deletionSummary:
         'You may request access to, correction of, or permanent deletion of personal data and associated records by submitting a request through our Feedback & Data Request page. Verified requests are reviewed within 7 business days.',
       deletionButtonLabel: 'Open Feedback & Deletion Form',
+      enablePublicGenerator: 'true',
+      publicGenHeading: 'Create Policy from App Description',
+      publicGenSubtitle:
+        'Preparing an app before publishing? Enter the app name and what it does to generate a complete privacy policy page right away.',
+      publicGenButtonLabel: 'Generate Policy',
     },
     sections: [
       {

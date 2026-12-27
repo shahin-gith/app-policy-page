@@ -151,9 +151,15 @@ export default function App() {
 
   useEffect(() => {
     const brandName = sitePages.brand.meta.brandName || sitePages.brand.title;
+    const matchedApp =
+      route === 'policy' && appSlug
+        ? apps.find((a) => a.id === appSlug || a.packageName === appSlug)
+        : undefined;
     const pageLabels: Record<PageRoute, string> = {
       home: brandName,
-      policy: `${sitePages.privacy.title} — ${brandName}`,
+      policy: matchedApp
+        ? `${matchedApp.name} — ${sitePages.privacy.title} — ${brandName}`
+        : `${sitePages.privacy.title} — ${brandName}`,
       media: `Media — ${brandName}`,
       about: `${sitePages.about.title} — ${brandName}`,
       terms: `${sitePages.terms.title} — ${brandName}`,
@@ -161,7 +167,7 @@ export default function App() {
       admin: `Admin — ${brandName}`,
     };
     document.title = pageLabels[route] || brandName;
-  }, [route, sitePages]);
+  }, [route, appSlug, apps, sitePages]);
 
   const isAdminSignedIn =
     Boolean(user?.emailVerified) &&
@@ -198,11 +204,17 @@ export default function App() {
               apps={apps}
               selectedAppSlug={appSlug}
               lang={lang}
+              isAdminSignedIn={isAdminSignedIn}
               onSelectApp={(slug) => {
                 setAppSlug(slug);
                 syncUrl('policy', slug, lang);
               }}
               onNavigate={handleNavigate}
+              onOfficialAppSaved={async (savedSlug) => {
+                await loadPublicData();
+                setAppSlug(savedSlug);
+                syncUrl('policy', savedSlug, lang);
+              }}
             />
           )}
 

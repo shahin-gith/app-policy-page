@@ -92,6 +92,10 @@ const META_FIELDS: Record<SitePageId, MetaFieldDef[]> = {
     { key: 'deletionHeading', label: 'Deletion Box Heading' },
     { key: 'deletionButtonLabel', label: 'Deletion Box Button Label' },
     { key: 'deletionSummary', label: 'Deletion Box Text', kind: 'textarea' },
+    { key: 'enablePublicGenerator', label: 'Allow Public Policy Generator (from App Name & Description)', kind: 'bool' },
+    { key: 'publicGenButtonLabel', label: 'Public Generator Button Label' },
+    { key: 'publicGenHeading', label: 'Public Generator Panel Heading' },
+    { key: 'publicGenSubtitle', label: 'Public Generator Panel Subtitle', kind: 'textarea' },
   ],
   about: [
     { key: 'missionTitle', label: 'Mission Heading' },

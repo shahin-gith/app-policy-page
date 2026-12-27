@@ -401,6 +401,103 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "AppPolicy": {
+      "title": "AppPolicy",
+      "description": "Dedicated, independently customizable privacy policy page for a specific Android app.",
+      "type": "object",
+      "properties": {
+        "appId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Matching app document slug ID."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "subtitle": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "intro": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "lastUpdated": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "jurisdiction": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "showDataMatrix": {
+          "type": "boolean"
+        },
+        "showPermissionsTable": {
+          "type": "boolean"
+        },
+        "showSdkDirectory": {
+          "type": "boolean"
+        },
+        "showDeletionBox": {
+          "type": "boolean"
+        },
+        "deletionHeading": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "deletionSummary": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "sections": {
+          "type": "array",
+          "description": "Up to 20 ordered customizable privacy policy sections for this app."
+        },
+        "isPublished": {
+          "type": "boolean"
+        },
+        "isGenerated": {
+          "type": "boolean"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "appId",
+        "title",
+        "subtitle",
+        "intro",
+        "lastUpdated",
+        "jurisdiction",
+        "showDataMatrix",
+        "showPermissionsTable",
+        "showSdkDirectory",
+        "showDeletionBox",
+        "deletionHeading",
+        "deletionSummary",
+        "sections",
+        "isPublished",
+        "isGenerated",
+        "ownerId",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -423,6 +520,10 @@
     "/media_items/{itemId}": {
       "schema": { "$ref": "#/entities/MediaItem" },
       "description": "Admin-managed audio, video, image, and downloadable files with shareable direct URLs."
+    },
+    "/app_policies/{appId}": {
+      "schema": { "$ref": "#/entities/AppPolicy" },
+      "description": "Per-app custom privacy policy pages generated from Play Store analysis and editable independently."
     }
   }
 }

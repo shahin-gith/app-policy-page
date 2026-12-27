@@ -73,6 +73,27 @@ export interface AppRecord {
   updatedAt?: unknown;
 }
 
+export interface AppPolicyData {
+  appId: string;
+  title: string;
+  subtitle: string;
+  intro: string;
+  lastUpdated: string;
+  jurisdiction: string;
+  showDataMatrix: boolean;
+  showPermissionsTable: boolean;
+  showSdkDirectory: boolean;
+  showDeletionBox: boolean;
+  deletionHeading: string;
+  deletionSummary: string;
+  sections: PageSection[];
+  isPublished: boolean;
+  isGenerated: boolean;
+  ownerId?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
 export interface ContactMessage {
   id: string;
   senderName: string;

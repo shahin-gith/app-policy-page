@@ -1,5 +1,6 @@
 import {
   ANDROID_PERMISSIONS,
+  AppPolicyData,
   AppRecord,
   DATA_CATEGORIES,
   DATA_PURPOSES,
@@ -21,17 +22,23 @@ export function generateStandalonePolicyHtml(options: {
   privacy: SitePageData;
   apps: AppRecord[];
   selectedApp: AppRecord | null;
+  appPolicy?: AppPolicyData | null;
 }): string {
-  const { brand, privacy, apps, selectedApp } = options;
+  const { brand, privacy, apps, selectedApp, appPolicy } = options;
+  const activePolicy = selectedApp ? appPolicy || null : null;
   const coveredApps = selectedApp ? [selectedApp] : apps;
   const showEmail = brand.meta.showEmailPublicly === 'true';
   const contactEmail = showEmail ? selectedApp?.supportEmail || brand.meta.contactEmail || '' : '';
   const devName = selectedApp?.developerName || brand.meta.developerName || brand.title;
   const title = selectedApp
-    ? `Privacy Policy — ${selectedApp.name}`
+    ? activePolicy?.title || `Privacy Policy — ${selectedApp.name}`
     : `${privacy.title} — ${brand.meta.brandName || brand.title}`;
+  const subtitle = activePolicy?.subtitle || '';
+  const intro = activePolicy ? activePolicy.intro : privacy.intro;
+  const lastUpdated = activePolicy?.lastUpdated || selectedApp?.effectiveDate || privacy.lastUpdated;
+  const sourceSections = activePolicy ? activePolicy.sections : privacy.sections;
 
-  const sectionsHtml = privacy.sections
+  const sectionsHtml = sourceSections
     .filter((s) => s.visible)
     .map(
       (s) => `
@@ -68,7 +75,7 @@ export function generateStandalonePolicyHtml(options: {
       return `
       <div style="border-top:1px solid #e5e7eb;padding:18px 0;">
         <h3 style="margin:0 0 4px;font-size:17px;color:#111827;">${escapeHtml(app.name)}</h3>
-        <p style="margin:0 0 12px;font-size:13px;color:#6b7280;font-family:monospace;">${escapeHtml(app.packageName)} · Effective ${escapeHtml(app.effectiveDate)}</p>
+        <p style="margin:0 0 12px;font-size:13px;color:#6b7280;font-family:monospace;">${app.packageName ? `${escapeHtml(app.packageName)} · ` : ''}Effective ${escapeHtml(app.effectiveDate)}</p>
         <p style="margin:0 0 6px;font-size:14px;"><strong>Data Collected:</strong> ${escapeHtml(catNames)}</p>
         <p style="margin:0 0 6px;font-size:14px;"><strong>Purpose:</strong> ${escapeHtml(purposeNames)}</p>
         <p style="margin:0 0 6px;font-size:14px;"><strong>Permissions:</strong> ${escapeHtml(permNames)}</p>
@@ -80,6 +87,14 @@ export function generateStandalonePolicyHtml(options: {
       </div>`;
     })
     .join('\n');
+
+  const deletionSectionHtml =
+    !activePolicy || activePolicy.showDeletionBox
+      ? `<section style="margin-top:28px;padding:18px;border:1px solid #e5e7eb;background:#fafafa;">
+      <h2 style="font-size:17px;margin:0 0 8px;color:#111827;">${escapeHtml(activePolicy?.deletionHeading || privacy.meta.deletionHeading || 'Data Retention & Deletion')}</h2>
+      <p style="margin:0;font-size:14px;color:#374151;line-height:1.6;">${escapeHtml(activePolicy?.deletionSummary || privacy.meta.deletionSummary || '')}</p>
+    </section>`
+      : '';
 
   const contactFooter = contactEmail
     ? `Contact: <a href="mailto:${escapeHtml(contactEmail)}" style="color:#0f766e;">${escapeHtml(contactEmail)}</a>`
@@ -96,10 +111,12 @@ export function generateStandalonePolicyHtml(options: {
   <main style="max-width:780px;margin:0 auto;background:#ffffff;border:1px solid #e5e7eb;padding:40px 32px;">
     <p style="margin:0 0 6px;font-size:13px;color:#0f766e;font-weight:600;">${escapeHtml(devName)}</p>
     <h1 style="margin:0 0 8px;font-size:32px;line-height:1.15;letter-spacing:-0.02em;">${escapeHtml(title)}</h1>
-    <p style="margin:0 0 24px;font-size:13px;color:#6b7280;">Last updated: ${escapeHtml(privacy.lastUpdated)}</p>
-    <p style="margin:0 0 28px;color:#374151;line-height:1.7;">${escapeHtml(privacy.intro)}</p>
-    ${appsHtml ? `<h2 style="font-size:20px;margin:0 0 8px;">${escapeHtml(privacy.meta.coveredAppsHeading || 'Covered Applications & Data Handling')}</h2>${appsHtml}` : ''}
+    ${subtitle ? `<p style="margin:0 0 10px;font-size:15px;color:#4b5563;">${escapeHtml(subtitle)}</p>` : ''}
+    <p style="margin:0 0 24px;font-size:13px;color:#6b7280;">Last updated: ${escapeHtml(lastUpdated)}</p>
+    <p style="margin:0 0 28px;color:#374151;line-height:1.7;">${escapeHtml(intro).replace(/\n/g, '<br/>')}</p>
+    ${appsHtml && (!activePolicy || activePolicy.showDataMatrix) ? `<h2 style="font-size:20px;margin:0 0 8px;">${escapeHtml(privacy.meta.coveredAppsHeading || 'Covered Applications & Data Handling')}</h2>${appsHtml}` : ''}
     <div style="margin-top:28px;">${sectionsHtml}</div>
+    ${deletionSectionHtml}
     <hr style="border:none;border-top:1px solid #e5e7eb;margin:32px 0;" />
     <p style="margin:0;font-size:14px;color:#4b5563;">${contactFooter}</p>
   </main>

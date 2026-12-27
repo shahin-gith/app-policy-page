@@ -5,6 +5,7 @@ import {
   Copy,
   Edit3,
   ExternalLink,
+  FileText,
   FolderOpen,
   Inbox,
   LayoutGrid,
@@ -19,12 +20,14 @@ import {
 import { PRIMARY_ADMIN_EMAIL, signInWithGoogle, signOutAdmin } from '../../firebase';
 import { UI_TEXT } from '../../i18n';
 import {
+  deleteAppPolicy,
   deleteAppRecord,
   deleteContactMessage,
   ensureAdminMarker,
   fetchAllAppsForAdmin,
   fetchContactMessages,
   seedSampleApps,
+  syncAppPolicyPublished,
   toggleAppStatus,
   updateContactMessageStatus,
 } from '../../lib/firestoreData';
@@ -38,7 +41,7 @@ import {
   SitePageId,
 } from '../../types';
 import { AppIcon } from '../AppIcon';
-import { AppFormModal } from './AppFormModal';
+import { AppFormModal, AppFormTab } from './AppFormModal';
 import { MediaManager } from './MediaManager';
 import { PageCustomizer } from './PageCustomizer';
 
@@ -76,6 +79,7 @@ export function AdminDashboard({
   const [actionError, setActionError] = useState('');
   const [search, setSearch] = useState('');
   const [editingApp, setEditingApp] = useState<AppRecord | null>(null);
+  const [modalInitialTab, setModalInitialTab] = useState<AppFormTab>('basic');
   const [showAppModal, setShowAppModal] = useState(false);
   const [copiedId, setCopiedId] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState('');
@@ -183,6 +187,7 @@ export function AdminDashboard({
     const next = app.status === 'published' ? 'draft' : 'published';
     try {
       await toggleAppStatus(app, next);
+      await syncAppPolicyPublished(app.id, next === 'published');
       setApps((prev) => prev.map((a) => (a.id === app.id ? { ...a, status: next } : a)));
       onPublishedAppsChanged();
     } catch (err) {
@@ -193,6 +198,7 @@ export function AdminDashboard({
   const handleDeleteApp = async (app: AppRecord) => {
     try {
       await deleteAppRecord(app.id);
+      await deleteAppPolicy(app.id);
       setApps((prev) => prev.filter((a) => a.id !== app.id));
       setConfirmDeleteId('');
       onPublishedAppsChanged();
@@ -299,6 +305,7 @@ export function AdminDashboard({
             type="button"
             onClick={() => {
               setEditingApp(null);
+              setModalInitialTab('basic');
               setShowAppModal(true);
             }}
             className="inline-flex items-center gap-2 px-4 py-2 bg-teal-700 text-white text-sm font-medium rounded-lg hover:bg-teal-800 transition-colors cursor-pointer whitespace-nowrap"
@@ -456,6 +463,7 @@ export function AdminDashboard({
               type="button"
               onClick={() => {
                 setEditingApp(null);
+                setModalInitialTab('basic');
                 setShowAppModal(true);
               }}
               className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-teal-700 text-white text-sm font-medium rounded-lg hover:bg-teal-800 cursor-pointer whitespace-nowrap"
@@ -510,17 +518,39 @@ export function AdminDashboard({
                         <div className="flex items-center justify-end gap-2 whitespace-nowrap">
                           <button
                             type="button"
+                            onClick={() => onNavigate('policy', app.id)}
+                            className="p-1.5 text-slate-500 hover:text-teal-700 rounded-md hover:bg-slate-100 cursor-pointer"
+                            title="Open app policy page"
+                            aria-label={`Open policy for ${app.name}`}
+                          >
+                            <ExternalLink className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => copyPolicyLink(app.id)}
                             className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs border border-slate-200 rounded-md text-slate-700 hover:bg-slate-50 cursor-pointer"
                             title="Copy direct policy URL"
                           >
                             {copiedId === app.id ? <Check className="w-3.5 h-3.5 text-teal-700" /> : <Copy className="w-3.5 h-3.5" />}
-                            Policy Link
+                            Link
                           </button>
                           <button
                             type="button"
                             onClick={() => {
                               setEditingApp(app);
+                              setModalInitialTab('policy');
+                              setShowAppModal(true);
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs border border-teal-200 bg-teal-50/70 rounded-md text-teal-800 hover:bg-teal-100 cursor-pointer"
+                          >
+                            <FileText className="w-3.5 h-3.5" />
+                            Policy
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingApp(app);
+                              setModalInitialTab('basic');
                               setShowAppModal(true);
                             }}
                             className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs border border-slate-200 rounded-md text-slate-800 hover:bg-slate-50 cursor-pointer"
@@ -670,8 +700,10 @@ export function AdminDashboard({
       {showAppModal && (
         <AppFormModal
           initialApp={editingApp}
+          initialTab={modalInitialTab}
           defaultEmail=""
           defaultDeveloper={sitePages.brand.meta.developerName || sitePages.brand.title}
+          globalPrivacy={sitePages.privacy}
           lang={lang}
           onClose={() => {
             setShowAppModal(false);
